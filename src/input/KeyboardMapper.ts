@@ -28,6 +28,8 @@ export interface KeyboardMapperOptions {
   getSize: () => CubeSize;
   /** 轉化完成後派發標準化 MoveCommand */
   onMove: (command: MoveCommand) => void;
+  /** 可選輸入允許條件（例如滑鼠正在拖曳轉層時暫停鍵盤轉動） */
+  canAcceptInput?: () => boolean;
 }
 
 /**
@@ -38,11 +40,13 @@ export interface KeyboardMapperOptions {
 export class KeyboardMapper {
   private readonly getSize: () => CubeSize;
   private readonly onMove: (command: MoveCommand) => void;
+  private readonly canAcceptInput?: () => boolean;
   private attached = false;
 
   constructor(options: KeyboardMapperOptions) {
     this.getSize = options.getSize;
     this.onMove = options.onMove;
+    this.canAcceptInput = options.canAcceptInput;
   }
 
   public attach(): void {
@@ -61,6 +65,7 @@ export class KeyboardMapper {
     // 略過系統長按連發、瀏覽器快捷鍵（Ctrl/Alt/Meta）以及文字輸入框焦點
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
+    if (this.canAcceptInput && !this.canAcceptInput()) return;
 
     const face = NOTATION_KEY_MAP[event.code];
     if (!face) return;

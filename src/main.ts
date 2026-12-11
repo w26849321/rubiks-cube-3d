@@ -2,6 +2,7 @@ import './styles/theme.css';
 import { CubeState } from './core/CubeState';
 import { MoveQueue } from './core/MoveQueue';
 import { KeyboardMapper } from './input/KeyboardMapper';
+import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
 import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
@@ -72,10 +73,20 @@ function bootstrap(): void {
     },
   });
 
-  // 5. 鍵盤記號模式輸入（Input）
+  // 5. 滑鼠拖曳貼紙轉層（左鍵拖貼紙轉層；左鍵拖背景／右鍵拖曳轉視角）
+  const dragController = new DragController({
+    sceneManager,
+    rubiksMesh,
+    getCubeState: () => cubeState,
+    moveQueue,
+  });
+  dragController.attach();
+
+  // 6. 鍵盤記號模式輸入（Input）
   const keyboardMapper = new KeyboardMapper({
     getSize: () => cubeState.size,
     onMove: (command) => moveQueue.enqueue(command),
+    canAcceptInput: () => !dragController.isDragging,
   });
   keyboardMapper.attach();
 

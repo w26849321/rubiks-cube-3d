@@ -28,11 +28,18 @@ const FACE_COLOR_HEX: Record<FaceColor, number> = {
 
 interface ActiveLayerAnimation {
   axis: Axis;
+  startAngle: number;
   targetAngle: number;
   startTime: number;
   durationMs: number;
   meshes: THREE.Group[];
   onComplete: () => void;
+}
+
+interface InteractiveDragState {
+  axis: Axis;
+  angle: number;
+  meshes: THREE.Group[];
 }
 
 /** 依貼紙局部法向量計算在 cubie 上的偏移位置與朝向歐拉角 */
@@ -92,6 +99,8 @@ export class RubiksMesh {
   private readonly pivot = new THREE.Group();
   private readonly scratchMatrix = new THREE.Matrix4();
   private activeAnimation: ActiveLayerAnimation | null = null;
+  private interactiveDrag: InteractiveDragState | null = null;
+  private pendingDragCommitTarget: number | null = null;
 
   constructor(state: CubeState) {
     this.size = state.size;
@@ -145,6 +154,7 @@ export class RubiksMesh {
       cubieGroup.userData = { cubieId: cubie.id };
 
       const bodyMesh = new THREE.Mesh(this.bodyGeometry, this.bodyMaterial);
+      bodyMesh.userData = { cubieId: cubie.id, isBody: true };
       cubieGroup.add(bodyMesh);
 
       for (const sticker of cubie.stickers) {
@@ -155,7 +165,11 @@ export class RubiksMesh {
         );
         stickerMesh.position.set(...tf.position);
         stickerMesh.rotation.set(...tf.rotation);
-        stickerMesh.userData = { cubieId: cubie.id, color: sticker.color };
+        stickerMesh.userData = {
+          cubieId: cubie.id,
+          color: sticker.color,
+          localNormal: sticker.localNormal,
+        };
         cubieGroup.add(stickerMesh);
       }
 
@@ -196,9 +210,79 @@ export class RubiksMesh {
     }
   }
 
+  /** 目前是否有旋轉動畫或互動拖曳進行中 */
+  public get isBusy(): boolean {
+    return this.activeAnimation !== null || this.interactiveDrag !== null;
+  }
+
+  /** 開始互動拖曳預覽：將目標層 cubie 暫時掛入 pivot 跟隨游標旋轉 */
+  public beginInteractiveDrag(axis: Axis, affectedCubieIds: readonly number[]): void {
+    if (this.activeAnimation || this.interactiveDrag) return;
+    const meshes: THREE.Group[] = [];
+    for (const id of affectedCubieIds) {
+      const mesh = this.cubieMap.get(id);
+      if (mesh) meshes.push(mesh);
+    }
+    if (meshes.length === 0) return;
+
+    this.pivot.position.set(0, 0, 0);
+    this.pivot.rotation.set(0, 0, 0);
+    this.group.add(this.pivot);
+    for (const mesh of meshes) {
+      this.pivot.add(mesh);
+    }
+
+    this.interactiveDrag = { axis, angle: 0, meshes };
+  }
+
+  /** 更新互動拖曳預覽角度（弧度） */
+  public setInteractiveDragAngle(angle: number): void {
+    if (!this.interactiveDrag) return;
+    this.interactiveDrag.angle = angle;
+    this.pivot.rotation[this.interactiveDrag.axis] = angle;
+  }
+
+  /** 放開時若判定為有效轉動，預告即將接續吸附之目標角度，讓 MoveQueue 無縫補完剩餘角度 */
+  public prepareCommitFromDrag(targetAngle: number): void {
+    this.pendingDragCommitTarget = targetAngle;
+  }
+
+  /** 放開時若判定歸零（取消轉動），將 pivot 平滑彈回 0° 後拆回主群組 */
+  public cancelInteractiveDrag(onComplete: () => void): void {
+    const drag = this.interactiveDrag;
+    this.interactiveDrag = null;
+    this.pendingDragCommitTarget = null;
+    if (!drag) {
+      onComplete();
+      return;
+    }
+
+    const remaining = Math.abs(drag.angle);
+    if (remaining < 0.001) {
+      for (const mesh of drag.meshes) {
+        this.group.add(mesh);
+      }
+      this.group.remove(this.pivot);
+      this.pivot.rotation.set(0, 0, 0);
+      onComplete();
+      return;
+    }
+
+    this.activeAnimation = {
+      axis: drag.axis,
+      startAngle: drag.angle,
+      targetAngle: 0,
+      startTime: performance.now(),
+      durationMs: Math.max(70, Math.min(130, (remaining / (Math.PI / 2)) * 130)),
+      meshes: drag.meshes,
+      onComplete,
+    };
+  }
+
   /**
    * 啟動單層（或寬層／全顆）旋轉動畫：
    * 將該層 cubie 掛入歸零的暫時 pivot 群組，交由 updateAnimation() 逐幀插值旋轉。
+   * 若是由互動拖曳銜接而來，則直接從目前拖曳角度無縫補完剩餘角度。
    */
   public animateMove(
     command: MoveCommand,
@@ -206,6 +290,31 @@ export class RubiksMesh {
     onComplete: () => void,
     durationMs = command.turns === 2 ? 210 : 150,
   ): void {
+    if (this.interactiveDrag) {
+      const drag = this.interactiveDrag;
+      this.interactiveDrag = null;
+
+      const targetAngle =
+        this.pendingDragCommitTarget ?? command.direction * command.turns * (Math.PI / 2);
+      this.pendingDragCommitTarget = null;
+
+      const remaining = Math.abs(targetAngle - drag.angle);
+      const snapDuration = Math.max(65, Math.min(150, (remaining / (Math.PI / 2)) * 140));
+
+      this.activeAnimation = {
+        axis: command.axis,
+        startAngle: drag.angle,
+        targetAngle,
+        startTime: performance.now(),
+        durationMs: snapDuration,
+        meshes: drag.meshes,
+        onComplete,
+      };
+      return;
+    }
+
+    this.pendingDragCommitTarget = null;
+
     const meshes: THREE.Group[] = [];
     for (const id of affectedCubieIds) {
       const mesh = this.cubieMap.get(id);
@@ -227,6 +336,7 @@ export class RubiksMesh {
 
     this.activeAnimation = {
       axis: command.axis,
+      startAngle: 0,
       targetAngle: command.direction * command.turns * (Math.PI / 2),
       startTime: performance.now(),
       durationMs,
@@ -244,7 +354,8 @@ export class RubiksMesh {
     const rawT = Math.min(1, elapsed / anim.durationMs);
     const easedT = easeOutCubic(rawT);
 
-    this.pivot.rotation[anim.axis] = anim.targetAngle * easedT;
+    this.pivot.rotation[anim.axis] =
+      anim.startAngle + (anim.targetAngle - anim.startAngle) * easedT;
 
     if (rawT >= 1) {
       // 動畫結束：將 cubie 從暫時 pivot 拆回主群組，隨後交由 onComplete 觸發格點吸附
@@ -261,6 +372,8 @@ export class RubiksMesh {
 
   public dispose(): void {
     this.activeAnimation = null;
+    this.interactiveDrag = null;
+    this.pendingDragCommitTarget = null;
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
     this.bodyMaterial.dispose();

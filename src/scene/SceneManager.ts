@@ -81,10 +81,18 @@ export class SceneManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
+    // 左鍵拖背景與右鍵拖曳皆可旋轉視角（SPEC §8）
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.ROTATE,
+    };
     this.controls.minDistance = 4.4;
     this.controls.maxDistance = 14;
     this.controls.rotateSpeed = 0.85;
     this.controls.zoomSpeed = 0.9;
+
+    this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
 
     this.setupLights();
 
@@ -146,6 +154,10 @@ export class SceneManager {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private readonly handleContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+  };
+
   private readonly handleResize = (): void => {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
@@ -160,6 +172,7 @@ export class SceneManager {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.controls.dispose();
     this.shadowGeometry.dispose();
     this.shadowMaterial.dispose();
