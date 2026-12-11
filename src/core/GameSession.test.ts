@@ -73,4 +73,23 @@ describe('GameSession 遊戲狀態機與計時器', () => {
     expect(session.getPhase()).toBe('IDLE');
     expect(session.computeElapsedMs(6000)).toBeNull();
   });
+
+  it('計時中使用 Undo 不增加 HTM 步數，但成績標記 assisted=true', () => {
+    const session = new GameSession(3);
+    session.startScramble('R');
+    session.finishScramble();
+
+    session.onPlayerMoveStarted(parseMoveToken('U', 3), 1000);
+    expect(session.getSnapshot(1100).moves).toBe(1);
+    expect(session.getSnapshot(1100).assisted).toBe(false);
+
+    // 執行 Undo：呼叫 markAssisted()，不呼叫 onPlayerMoveStarted
+    session.markAssisted();
+    expect(session.getSnapshot(1200).moves).toBe(1);
+    expect(session.getSnapshot(1200).assisted).toBe(true);
+
+    const summary = session.onMoveSettled(true, 1500);
+    expect(summary?.moves).toBe(1);
+    expect(summary?.assisted).toBe(true);
+  });
 });

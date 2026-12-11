@@ -38,6 +38,8 @@
 
         <div class="top-actions">
           <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
+          <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
+          <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
           <button type="button" id="btn-reset" class="btn-ghost">重設</button>
           <button type="button" id="btn-help" class="btn-ghost">說明</button>
         </div>
@@ -55,11 +57,17 @@
         <span>左鍵拖貼紙轉層・拖背景或右鍵轉視角・按空白鍵打亂</span>
       </div>
 
-      <!-- 底部公式歷史列 -->
-      <section class="history-bar glass-panel" aria-label="公式歷史">
+      <!-- 底部公式歷史列（含鍵盤模式切換與層深度指示） -->
+      <section class="history-bar glass-panel" aria-label="公式歷史與鍵盤設定">
         <div class="history-meta">
           <span class="history-label">公式歷史</span>
           <span id="move-count" class="history-count tabular-nums">0 步</span>
+          <button type="button" id="btn-kb-mode" class="chip-btn" title="切換記號模式 / csTimer 競速模式">
+            鍵盤：記號
+          </button>
+          <span id="layer-depth-badge" class="depth-badge tabular-nums" title="按數字鍵 1 / 2 / 3 切換層深度">
+            層深：1（外層）
+          </span>
           <span id="solved-badge" class="status-badge is-solved">已還原</span>
         </div>
         <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
@@ -93,6 +101,7 @@
       <div id="solved-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="solved-title">
         <div class="modal-card glass-panel">
           <span class="modal-kicker">SOLVED</span>
+          <span id="solved-assisted" class="assisted-badge is-hidden">輔助 (Assisted)</span>
           <h2 id="solved-title" class="modal-title">恭喜完成還原！</h2>
           <div class="solved-stats">
             <div class="solved-stat-item">
@@ -157,12 +166,12 @@
               </ul>
             </div>
             <div class="help-section">
-              <h3>鍵盤操作（記號模式）</h3>
+              <h3>鍵盤操作</h3>
               <ul>
-                <li><strong>U / D / L / R / F / B</strong>：順時針轉動對應面</li>
-                <li><strong>Shift + 面鍵</strong>：逆時針轉動對應面</li>
-                <li><strong>空白鍵（Space）</strong>：打亂開局；打亂動畫中再按一次可瞬間跳過</li>
-                <li><strong>Esc</strong>：計時中暫停／繼續，或關閉目前視窗</li>
+                <li><strong>記號模式</strong>：<code>U D L R F B</code> 順時針、<code>Shift</code> 逆時針、<code>Alt+面鍵</code> 寬轉（Rw）、數字鍵 <code>1/2/3</code> 切換層深度</li>
+                <li><strong>競速模式（csTimer）</strong>：<code>F/J</code>=U'/U、<code>D/E</code>=L/L'、<code>I/K</code>=R/R'、<code>S/L</code>=D/D'、<code>H/G</code>=F/F'、<code>W/O</code>=B/B'、<code>A/;</code>=y'/y</li>
+                <li><strong>Undo / Redo</strong>：<code>Ctrl+Z</code> 或 <code>Backspace</code> 復原；<code>Ctrl+Y</code> 重做</li>
+                <li><strong>系統鍵</strong>：<code>Space</code> 打亂／跳過打亂；<code>Esc</code> 暫停／關閉視窗</li>
               </ul>
             </div>
           </div>

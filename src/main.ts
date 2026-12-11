@@ -1,15 +1,20 @@
 import './styles/theme.css';
 import { CubeState } from './core/CubeState';
 import { GameSession } from './core/GameSession';
+import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
 import { generateScramble } from './core/scrambler';
 import type { CubeSize, MoveCommand } from './core/types';
-import { KeyboardMapper } from './input/KeyboardMapper';
+import { KeyboardMapper, type KeyboardMode } from './input/KeyboardMapper';
 import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
 import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
-import { HudController } from './ui/HudController';
+import {
+  HudController,
+  loadSavedKeyboardMode,
+  saveKeyboardMode,
+} from './ui/HudController';
 
 function renderWebGLFallback(root: HTMLElement): void {
   root.innerHTML = `
@@ -48,8 +53,9 @@ function bootstrap(): void {
   const sceneManager = new SceneManager(sceneContainer);
   const gizmo = new OrientationGizmo(gizmoContainer);
 
-  // 2. 遊戲狀態機與可動態切換尺寸之核心狀態／視覺網格
+  // 2. 遊戲狀態機、歷史堆疊與可動態切換尺寸之核心狀態／視覺網格
   const gameSession = new GameSession(3);
+  const moveHistory = new MoveHistory();
   let cubeState = new CubeState(3);
   let rubiksMesh = new RubiksMesh(cubeState);
   sceneManager.add(rubiksMesh.group);
@@ -58,6 +64,17 @@ function bootstrap(): void {
   let hud: HudController;
   // eslint-disable-next-line prefer-const
   let dragController: DragController;
+  // eslint-disable-next-line prefer-const
+  let keyboardMapper: KeyboardMapper;
+
+  const syncHistoryHud = (isSolved: boolean): void => {
+    hud.syncHistory(
+      moveHistory.getPlayerNotations(),
+      isSolved,
+      moveHistory.canUndo,
+      moveHistory.canRedo,
+    );
+  };
 
   const createQueue = (state: CubeState): MoveQueue =>
     new MoveQueue(state, {
@@ -67,18 +84,18 @@ function bootstrap(): void {
       onAbortActiveAnimation: () => {
         rubiksMesh.finishActiveAnimationImmediately();
       },
-      onMoveSettled: (command, currentState, flushing) => {
+      onMoveSettled: (_command, currentState, flushing) => {
         if (!flushing) {
           rubiksMesh.syncFromState(currentState);
         }
 
-        // 打亂步驟不記錄到玩家操作歷史，也不觸發還原結算
+        // 打亂步驟不觸發還原結算
         if (gameSession.getPhase() === 'SCRAMBLING') {
           return;
         }
 
         const isSolved = currentState.isSolved();
-        hud.recordMove(command, isSolved);
+        syncHistoryHud(isSolved);
 
         const summary = gameSession.onMoveSettled(isSolved, performance.now());
         if (summary) {
@@ -90,7 +107,7 @@ function bootstrap(): void {
         rubiksMesh.syncFromState(currentState);
         if (gameSession.getPhase() === 'SCRAMBLING') {
           gameSession.finishScramble();
-          hud.updateSolvedBadge(currentState.isSolved());
+          syncHistoryHud(currentState.isSolved());
           hud.syncSession(gameSession.getSnapshot(performance.now()));
         }
       },
@@ -101,6 +118,7 @@ function bootstrap(): void {
   const rebuildForSize = (nextSize: CubeSize): void => {
     dragController.cancelActiveDrag();
     moveQueue.clearAll();
+    moveHistory.clear();
 
     sceneManager.scene.remove(rubiksMesh.group);
     rubiksMesh.dispose();
@@ -111,32 +129,38 @@ function bootstrap(): void {
     moveQueue = createQueue(cubeState);
 
     gameSession.reset(nextSize);
-    hud.clearHistory(true);
+    // 切換尺寸後將層深度夾限至新尺寸合法範圍
+    const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
+    hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, nextSize);
+    syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
   };
 
   const executeReset = (): void => {
     dragController.cancelActiveDrag();
     moveQueue.clearAll();
+    moveHistory.clear();
 
     cubeState.reset();
     rubiksMesh.syncFromState(cubeState);
 
     gameSession.reset(cubeState.size);
-    hud.clearHistory(true);
+    syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
   };
 
   const executeScramble = (): void => {
     dragController.cancelActiveDrag();
     moveQueue.clearAll();
+    moveHistory.clear();
 
     cubeState.reset();
     rubiksMesh.syncFromState(cubeState);
-    hud.clearHistory(true);
 
     const { commands, notation } = generateScramble(cubeState.size);
+    moveHistory.pushScrambleMoves(commands);
     gameSession.startScramble(notation);
+    syncHistoryHud(false);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
 
     moveQueue.enqueueMany(commands, {
@@ -214,19 +238,54 @@ function bootstrap(): void {
   const handlePlayerMove = (command: MoveCommand): void => {
     hud.markFirstInteractionDone();
     const now = performance.now();
+    moveHistory.pushPlayerMove(command);
     gameSession.onPlayerMoveStarted(command, now);
     hud.syncSession(gameSession.getSnapshot(now));
+    syncHistoryHud(cubeState.isSolved());
     moveQueue.enqueue(command);
+  };
+
+  const handleUndo = (): void => {
+    if (!canPlayerTurnCube() || dragController.isDragging) return;
+    const undone = moveHistory.popUndo(cubeState.size);
+    if (!undone) return;
+
+    // Undo 不計 HTM 步數，但標記本局為輔助（SPEC §12 第 5 輪）
+    gameSession.markAssisted();
+    hud.syncSession(gameSession.getSnapshot(performance.now()));
+    syncHistoryHud(cubeState.isSolved());
+    moveQueue.enqueue(undone.inverseCommand, { durationMs: 115 });
+  };
+
+  const handleRedo = (): void => {
+    if (!canPlayerTurnCube() || dragController.isDragging) return;
+    const redone = moveHistory.popRedo();
+    if (!redone) return;
+
+    gameSession.markAssisted();
+    hud.syncSession(gameSession.getSnapshot(performance.now()));
+    syncHistoryHud(cubeState.isSolved());
+    moveQueue.enqueue(redone.command, { durationMs: 115 });
+  };
+
+  const handleToggleKeyboardMode = (): void => {
+    const nextMode: KeyboardMode =
+      keyboardMapper.getMode() === 'notation' ? 'speed' : 'notation';
+    keyboardMapper.setMode(nextMode);
+    saveKeyboardMode(nextMode);
+    hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), cubeState.size);
   };
 
   // 3. HUD 控制器
   hud = new HudController({
     onSelectSize: handleSelectSize,
     onScrambleClick: handleScrambleAction,
+    onUndoClick: handleUndo,
+    onRedoClick: handleRedo,
     onResetClick: handleResetAction,
     onResumeClick: handleTogglePause,
+    onToggleKeyboardMode: handleToggleKeyboardMode,
   });
-  hud.syncSession(gameSession.getSnapshot(performance.now()));
 
   // 4. 滑鼠拖曳貼紙轉層
   dragController = new DragController({
@@ -239,18 +298,29 @@ function bootstrap(): void {
   });
   dragController.attach();
 
-  // 5. 鍵盤輸入（面鍵 + Space 打亂／跳過 + Esc 暫停／關彈窗）
-  const keyboardMapper = new KeyboardMapper({
+  // 5. 鍵盤輸入（雙模式 + Alt 寬轉 + 1/2/3 層深度 + Undo/Redo + Space/Esc）
+  const initialKbMode = loadSavedKeyboardMode();
+  keyboardMapper = new KeyboardMapper({
     getSize: () => cubeState.size,
     onMove: handlePlayerMove,
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     onScramble: handleScrambleAction,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    onLayerDepthChange: (depth) => {
+      hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, cubeState.size);
+    },
     onEscape: () => {
       if (hud.closeTopModalOnEscape()) return;
       handleTogglePause();
     },
+    initialMode: initialKbMode,
   });
   keyboardMapper.attach();
+
+  hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), cubeState.size);
+  hud.syncSession(gameSession.getSnapshot(performance.now()));
+  syncHistoryHud(true);
 
   // 6. 主渲染迴圈：驅動動畫、方位指示器與即時計時數字
   sceneManager.onFrame((now) => {

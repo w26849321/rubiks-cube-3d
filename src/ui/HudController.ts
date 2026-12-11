@@ -1,15 +1,21 @@
 import { formatElapsedMs, type GameSnapshot, type SolveSummary } from '../core/GameSession';
-import type { CubeSize, MoveCommand } from '../core/types';
+import type { CubeSize } from '../core/types';
+import type { KeyboardMode } from '../input/KeyboardMapper';
 
 const FIRST_HINT_STORAGE_KEY = 'rubiks_cube_seen_drag_hint_v1';
+const KB_MODE_STORAGE_KEY = 'rubiks_cube_kb_mode_v1';
 
 /** 安全讀取 localStorage，遇到損壞或停用時自動容錯不崩潰（SPEC §12 第 5 輪） */
-function safeReadFlag(key: string): boolean {
+function safeReadString(key: string): string | null {
   try {
-    return window.localStorage.getItem(key) === '1';
+    return window.localStorage.getItem(key);
   } catch {
-    return false;
+    return null;
   }
+}
+
+function safeReadFlag(key: string): boolean {
+  return safeReadString(key) === '1';
 }
 
 function safeWriteFlag(key: string, value: string): void {
@@ -18,6 +24,15 @@ function safeWriteFlag(key: string, value: string): void {
   } catch {
     // 忽略隱私模式或配額限制錯誤
   }
+}
+
+/** 讀取使用者上次儲存之鍵盤模式（損壞時安全退回記號模式） */
+export function loadSavedKeyboardMode(): KeyboardMode {
+  return safeReadString(KB_MODE_STORAGE_KEY) === 'speed' ? 'speed' : 'notation';
+}
+
+export function saveKeyboardMode(mode: KeyboardMode): void {
+  safeWriteFlag(KB_MODE_STORAGE_KEY, mode);
 }
 
 /** 點擊後立即移除按鈕焦點，確保空白鍵永遠只觸發打亂／跳過（SPEC §12 第 3 輪） */
@@ -31,8 +46,11 @@ function blurOnClick(button: HTMLButtonElement, handler: () => void): void {
 export interface HudCallbacks {
   onSelectSize: (size: CubeSize) => void;
   onScrambleClick: () => void;
+  onUndoClick: () => void;
+  onRedoClick: () => void;
   onResetClick: () => void;
   onResumeClick: () => void;
+  onToggleKeyboardMode: () => void;
 }
 
 /**
@@ -48,8 +66,12 @@ export class HudController {
   private readonly timerEl: HTMLElement;
   private readonly moveCountEl: HTMLElement;
   private readonly scrambleBtn: HTMLButtonElement;
+  private readonly undoBtn: HTMLButtonElement;
+  private readonly redoBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly helpBtn: HTMLButtonElement;
+  private readonly kbModeBtn: HTMLButtonElement;
+  private readonly layerDepthBadgeEl: HTMLElement;
   private readonly scrambleBar: HTMLElement;
   private readonly scrambleTextEl: HTMLElement;
   private readonly historyListEl: HTMLElement;
@@ -66,6 +88,7 @@ export class HudController {
   private readonly welcomeNoticeEl: HTMLElement;
 
   private readonly solvedModal: HTMLElement;
+  private readonly solvedAssistedEl: HTMLElement;
   private readonly solvedSizeEl: HTMLElement;
   private readonly solvedTimeEl: HTMLElement;
   private readonly solvedMovesEl: HTMLElement;
@@ -85,7 +108,6 @@ export class HudController {
   private readonly helpModal: HTMLElement;
   private readonly helpCloseBtn: HTMLButtonElement;
 
-  private readonly history: string[] = [];
   private confirmAction: (() => void) | null = null;
   private hasSeenDragHint: boolean;
 
@@ -96,8 +118,12 @@ export class HudController {
     this.timerEl = this.requireEl('timer-display');
     this.moveCountEl = this.requireEl('hud-moves');
     this.scrambleBtn = this.requireEl<HTMLButtonElement>('btn-scramble');
+    this.undoBtn = this.requireEl<HTMLButtonElement>('btn-undo');
+    this.redoBtn = this.requireEl<HTMLButtonElement>('btn-redo');
     this.resetBtn = this.requireEl<HTMLButtonElement>('btn-reset');
     this.helpBtn = this.requireEl<HTMLButtonElement>('btn-help');
+    this.kbModeBtn = this.requireEl<HTMLButtonElement>('btn-kb-mode');
+    this.layerDepthBadgeEl = this.requireEl('layer-depth-badge');
     this.scrambleBar = this.requireEl('scramble-bar');
     this.scrambleTextEl = this.requireEl('scramble-text');
     this.historyListEl = this.requireEl('history-list');
@@ -113,6 +139,7 @@ export class HudController {
     this.welcomeNoticeEl = this.requireEl('welcome-notice');
 
     this.solvedModal = this.requireEl('solved-modal');
+    this.solvedAssistedEl = this.requireEl('solved-assisted');
     this.solvedSizeEl = this.requireEl('solved-size');
     this.solvedTimeEl = this.requireEl('solved-time');
     this.solvedMovesEl = this.requireEl('solved-moves');
@@ -138,7 +165,7 @@ export class HudController {
     }
 
     this.bindEvents(callbacks);
-    this.renderHistory(true);
+    this.syncHistory([], true, false, false);
   }
 
   private requireEl<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -163,12 +190,16 @@ export class HudController {
       callbacks.onScrambleClick();
     });
 
+    blurOnClick(this.undoBtn, () => callbacks.onUndoClick());
+    blurOnClick(this.redoBtn, () => callbacks.onRedoClick());
+
     blurOnClick(this.resetBtn, () => {
       this.closeSolvedModal();
       callbacks.onResetClick();
     });
 
     blurOnClick(this.helpBtn, () => this.openHelpModal());
+    blurOnClick(this.kbModeBtn, () => callbacks.onToggleKeyboardMode());
 
     // 首屏三入口
     blurOnClick(this.welcomePlayBtn, () => {
@@ -273,6 +304,7 @@ export class HudController {
 
   /** 顯示還原完成祝賀視窗 */
   public showSolvedModal(summary: SolveSummary): void {
+    this.solvedAssistedEl.classList.toggle('is-hidden', !summary.assisted);
     this.solvedSizeEl.textContent = `${summary.size}×${summary.size}`;
     this.solvedTimeEl.textContent = formatElapsedMs(summary.elapsedMs);
     this.solvedMovesEl.textContent = `${summary.moves} 步 (HTM)`;
@@ -330,38 +362,49 @@ export class HudController {
     this.pauseOverlay.classList.toggle('is-hidden', snapshot.phase !== 'PAUSED');
   }
 
-  /** 記錄玩家執行的轉動至底部公式歷史列 */
-  public recordMove(command: MoveCommand, isSolved: boolean): void {
-    this.history.push(command.notation);
-    this.renderHistory(isSolved);
+  /** 同步鍵盤模式與層深度指示（SPEC §12 第 3 輪） */
+  public syncKeyboardStatus(mode: KeyboardMode, layerDepth: number, size: CubeSize): void {
+    const isSpeed = mode === 'speed';
+    this.kbModeBtn.textContent = isSpeed ? '鍵盤：競速 (csTimer)' : '鍵盤：記號';
+    this.kbModeBtn.classList.toggle('is-speed', isSpeed);
+
+    // 層深度選擇僅於記號模式生效
+    this.layerDepthBadgeEl.classList.toggle('is-hidden', isSpeed);
+    const label =
+      layerDepth === 1
+        ? '外層'
+        : size === 3 || (size === 5 && layerDepth === 3)
+          ? '中層'
+          : '內層';
+    this.layerDepthBadgeEl.textContent = `層深：${layerDepth}（${label}）`;
   }
 
-  public clearHistory(isSolved: boolean): void {
-    this.history.length = 0;
-    this.renderHistory(isSolved);
-  }
-
-  public updateSolvedBadge(isSolved: boolean): void {
-    this.solvedBadgeEl.textContent = isSolved ? '已還原' : '轉動中';
-    this.solvedBadgeEl.classList.toggle('is-solved', isSolved);
-  }
-
-  private renderHistory(isSolved: boolean): void {
-    this.historyCountEl.textContent = `${this.history.length} 步`;
+  /** 同步底部公式歷史列與 Undo/Redo 按鈕可用狀態 */
+  public syncHistory(
+    playerNotations: readonly string[],
+    isSolved: boolean,
+    canUndo: boolean,
+    canRedo: boolean,
+  ): void {
+    this.undoBtn.disabled = !canUndo;
+    this.redoBtn.disabled = !canRedo;
+    this.historyCountEl.textContent = `${playerNotations.length} 步`;
     this.updateSolvedBadge(isSolved);
 
     this.historyListEl.replaceChildren();
-    if (this.history.length === 0) {
+    if (playerNotations.length === 0) {
       const empty = document.createElement('span');
       empty.className = 'history-empty';
-      empty.textContent = '按空白鍵打亂開局，或直接拖曳貼紙／按 U D L R F B 自由試轉';
+      empty.textContent = canUndo
+        ? '開始還原，或按 Ctrl+Z / Backspace 逐步退回打亂'
+        : '按空白鍵打亂開局，或直接拖曳貼紙／鍵盤自由試轉';
       this.historyListEl.appendChild(empty);
       return;
     }
 
     const fragment = document.createDocumentFragment();
-    const lastIdx = this.history.length - 1;
-    this.history.forEach((notation, idx) => {
+    const lastIdx = playerNotations.length - 1;
+    playerNotations.forEach((notation, idx) => {
       const chip = document.createElement('span');
       chip.className = idx === lastIdx ? 'history-token is-latest' : 'history-token';
       chip.textContent = notation;
@@ -369,5 +412,10 @@ export class HudController {
     });
     this.historyListEl.appendChild(fragment);
     this.historyListEl.scrollLeft = this.historyListEl.scrollWidth;
+  }
+
+  public updateSolvedBadge(isSolved: boolean): void {
+    this.solvedBadgeEl.textContent = isSolved ? '已還原' : '轉動中';
+    this.solvedBadgeEl.classList.toggle('is-solved', isSolved);
   }
 }

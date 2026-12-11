@@ -14,6 +14,8 @@ export interface SolveSummary {
   elapsedMs: number;
   moves: number;
   scrambleNotation: string;
+  /** 本局是否曾使用 Undo / Redo 輔助（SPEC §12 第 5 輪） */
+  assisted: boolean;
 }
 
 export interface GameSnapshot {
@@ -21,8 +23,9 @@ export interface GameSnapshot {
   size: CubeSize;
   /** 尚未打亂（IDLE）時為 null，對應畫面顯示 "--:--.--" */
   elapsedMs: number | null;
-  /** HTM 步數（90° / 180° 皆計 1 步；整顆旋轉 x/y/z 不計步） */
+  /** HTM 步數（90° / 180° 皆計 1 步；整顆旋轉 x/y/z 與 Undo 不計步） */
   moves: number;
+  assisted: boolean;
   scrambleNotation: string;
   lastSummary: SolveSummary | null;
 }
@@ -63,6 +66,7 @@ export class GameSession {
   private size: CubeSize;
   private scrambleNotation = '';
   private moves = 0;
+  private assisted = false;
   private accumulatedMs = 0;
   private runningSinceMs: number | null = null;
   private lastSummary: SolveSummary | null = null;
@@ -89,9 +93,17 @@ export class GameSession {
     this.phase = 'SCRAMBLING';
     this.scrambleNotation = scrambleNotation;
     this.moves = 0;
+    this.assisted = false;
     this.accumulatedMs = 0;
     this.runningSinceMs = null;
     this.lastSummary = null;
+  }
+
+  /** 標記本局曾使用 Undo / Redo（不增加 HTM 步數，成績標記 assisted） */
+  public markAssisted(): void {
+    if (this.phase === 'READY' || this.phase === 'SOLVING' || this.phase === 'PAUSED') {
+      this.assisted = true;
+    }
   }
 
   /** 打亂完成（正常播完或手動跳過皆進入 READY 待命） */
@@ -147,6 +159,7 @@ export class GameSession {
       elapsedMs: totalMs,
       moves: this.moves,
       scrambleNotation: this.scrambleNotation,
+      assisted: this.assisted,
     };
     return this.lastSummary;
   }
@@ -176,6 +189,7 @@ export class GameSession {
     this.phase = 'IDLE';
     this.scrambleNotation = '';
     this.moves = 0;
+    this.assisted = false;
     this.accumulatedMs = 0;
     this.runningSinceMs = null;
     this.lastSummary = null;
@@ -201,6 +215,7 @@ export class GameSession {
       size: this.size,
       elapsedMs: this.computeElapsedMs(nowMs),
       moves: this.moves,
+      assisted: this.assisted,
       scrambleNotation: this.scrambleNotation,
       lastSummary: this.lastSummary,
     };
