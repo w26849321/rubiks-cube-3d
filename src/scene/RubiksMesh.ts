@@ -370,10 +370,23 @@ export class RubiksMesh {
     }
   }
 
-  public dispose(): void {
+  /** 立即中止並清除進行中的旋轉動畫與暫時 pivot（供跳過打亂或重設使用） */
+  public finishActiveAnimationImmediately(): void {
+    const meshes = this.activeAnimation?.meshes ?? this.interactiveDrag?.meshes ?? [];
+    for (const mesh of meshes) {
+      this.group.add(mesh);
+    }
+    if (this.pivot.parent === this.group) {
+      this.group.remove(this.pivot);
+    }
+    this.pivot.rotation.set(0, 0, 0);
     this.activeAnimation = null;
     this.interactiveDrag = null;
     this.pendingDragCommitTarget = null;
+  }
+
+  public dispose(): void {
+    this.finishActiveAnimationImmediately();
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
     this.bodyMaterial.dispose();

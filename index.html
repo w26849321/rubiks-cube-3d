@@ -9,15 +9,53 @@
     <div id="app" class="app-shell">
       <div id="scene-container" class="scene-container" aria-label="3D 魔術方塊視圖"></div>
 
+      <!-- 頂部 HUD：標題、尺寸切換、計時/步數與核心操作 -->
       <header class="top-bar glass-panel">
-        <div class="brand">
-          <span class="brand-dot" aria-hidden="true"></span>
-          <h1 class="brand-title">3D 魔術方塊</h1>
-          <span class="brand-badge tabular-nums">3×3</span>
+        <div class="top-left">
+          <div class="brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <h1 class="brand-title">3D 魔術方塊</h1>
+          </div>
+
+          <div class="size-switcher" role="group" aria-label="魔術方塊尺寸">
+            <button type="button" class="size-btn is-active tabular-nums" data-cube-size="3" aria-pressed="true">3×3</button>
+            <button type="button" class="size-btn tabular-nums" data-cube-size="4" aria-pressed="false">4×4</button>
+            <button type="button" class="size-btn tabular-nums" data-cube-size="5" aria-pressed="false">5×5</button>
+          </div>
         </div>
-        <p class="hint-text">左鍵拖貼紙轉層・拖背景／右鍵轉視角・鍵盤 U D L R F B</p>
+
+        <div class="top-center">
+          <div class="metric-block">
+            <span class="metric-label">計時</span>
+            <span id="timer-display" class="timer-value tabular-nums" data-phase="IDLE">--:--.--</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-block">
+            <span class="metric-label">步數 (HTM)</span>
+            <span id="hud-moves" class="moves-value tabular-nums">0</span>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
+          <button type="button" id="btn-reset" class="btn-ghost">重設</button>
+          <button type="button" id="btn-help" class="btn-ghost">說明</button>
+        </div>
       </header>
 
+      <!-- 打亂公式條（有打亂序列時顯示，緊貼頂部列下方不遮擋方塊） -->
+      <div id="scramble-bar" class="scramble-bar glass-panel is-hidden" aria-label="打亂公式">
+        <span class="scramble-tag">打亂公式</span>
+        <span id="scramble-text" class="scramble-text tabular-nums"></span>
+      </div>
+
+      <!-- 首次進入一次性拖曳提示（操作一次後消失並記住） -->
+      <div id="first-drag-hint" class="drag-hint glass-panel" role="status">
+        <span class="drag-hint-icon" aria-hidden="true">↔</span>
+        <span>左鍵拖貼紙轉層・拖背景或右鍵轉視角・按空白鍵打亂</span>
+      </div>
+
+      <!-- 底部公式歷史列 -->
       <section class="history-bar glass-panel" aria-label="公式歷史">
         <div class="history-meta">
           <span class="history-label">公式歷史</span>
@@ -27,10 +65,112 @@
         <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
       </section>
 
+      <!-- 右下角方位指示器 -->
       <aside class="gizmo-card glass-panel" aria-label="方位指示器">
         <div id="orientation-gizmo" class="gizmo-canvas-host"></div>
         <span class="gizmo-caption">方位指示</span>
       </aside>
+
+      <!-- 首屏三入口（SPEC §12 第 1 輪） -->
+      <div id="welcome-overlay" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+        <div class="modal-card welcome-card glass-panel">
+          <span class="welcome-kicker">3×3 · 4×4 · 5×5 互動模擬</span>
+          <h2 id="welcome-title" class="welcome-title">3D 魔術方塊</h2>
+          <p class="welcome-subtitle">
+            支援滑鼠直覺拖曳貼紙轉層與鍵盤記號操作，隨時切換三種階數開始計時挑戰。
+          </p>
+          <div class="welcome-actions">
+            <button type="button" id="welcome-play" class="btn-accent btn-lg">開始遊玩（直接打亂）</button>
+            <button type="button" id="welcome-formula" class="btn-ghost btn-lg">學公式</button>
+            <button type="button" id="welcome-help" class="btn-ghost btn-lg">操作說明</button>
+          </div>
+          <p id="welcome-notice" class="welcome-notice is-hidden"></p>
+          <button type="button" id="welcome-free" class="btn-text-link">先自由試轉</button>
+        </div>
+      </div>
+
+      <!-- 還原完成彈窗 -->
+      <div id="solved-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="solved-title">
+        <div class="modal-card glass-panel">
+          <span class="modal-kicker">SOLVED</span>
+          <h2 id="solved-title" class="modal-title">恭喜完成還原！</h2>
+          <div class="solved-stats">
+            <div class="solved-stat-item">
+              <span class="metric-label">尺寸</span>
+              <strong id="solved-size" class="tabular-nums">3×3</strong>
+            </div>
+            <div class="solved-stat-item">
+              <span class="metric-label">成績時間</span>
+              <strong id="solved-time" class="tabular-nums accent-text">00:00.00</strong>
+            </div>
+            <div class="solved-stat-item">
+              <span class="metric-label">總步數</span>
+              <strong id="solved-moves" class="tabular-nums">0 步</strong>
+            </div>
+          </div>
+          <div class="solved-scramble-box">
+            <span class="metric-label">本局打亂公式</span>
+            <p id="solved-scramble" class="tabular-nums"></p>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="solved-again" class="btn-accent">再來一局（打亂）</button>
+            <button type="button" id="solved-close" class="btn-ghost">關閉</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 計時中 Reset / 切換尺寸二次確認彈窗（SPEC §12 第 3 輪） -->
+      <div id="confirm-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-card modal-sm glass-panel">
+          <h2 id="confirm-title" class="modal-title">確定放棄本局？</h2>
+          <p id="confirm-desc" class="modal-desc">目前正在計時中，此操作將清除本局進度。</p>
+          <div class="modal-actions">
+            <button type="button" id="confirm-ok" class="btn-accent">確定</button>
+            <button type="button" id="confirm-cancel" class="btn-ghost">取消</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Esc 暫停遮罩 -->
+      <div id="pause-overlay" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="modal-card modal-sm glass-panel">
+          <span class="modal-kicker">PAUSED</span>
+          <h2 id="pause-title" class="modal-title">計時已暫停</h2>
+          <p class="modal-desc">按 Esc 或點擊下方按鈕即可繼續本局計時。</p>
+          <div class="modal-actions">
+            <button type="button" id="pause-resume" class="btn-accent">繼續遊戲（Esc）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 操作說明彈窗 -->
+      <div id="help-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div class="modal-card help-card glass-panel">
+          <h2 id="help-title" class="modal-title">操作說明</h2>
+          <div class="help-grid">
+            <div class="help-section">
+              <h3>滑鼠操作</h3>
+              <ul>
+                <li><strong>左鍵拖貼紙</strong>：依拖曳方向轉動對應層（放開自動吸附 90°）</li>
+                <li><strong>左鍵拖背景／右鍵拖曳</strong>：自由旋轉觀察六面視角</li>
+                <li><strong>滾輪</strong>：縮放視角距離</li>
+              </ul>
+            </div>
+            <div class="help-section">
+              <h3>鍵盤操作（記號模式）</h3>
+              <ul>
+                <li><strong>U / D / L / R / F / B</strong>：順時針轉動對應面</li>
+                <li><strong>Shift + 面鍵</strong>：逆時針轉動對應面</li>
+                <li><strong>空白鍵（Space）</strong>：打亂開局；打亂動畫中再按一次可瞬間跳過</li>
+                <li><strong>Esc</strong>：計時中暫停／繼續，或關閉目前視窗</li>
+              </ul>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="help-close" class="btn-accent">我知道了</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

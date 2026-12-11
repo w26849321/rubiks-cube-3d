@@ -111,9 +111,13 @@ interface PendingDragSession {
 
 export interface DragControllerOptions {
   sceneManager: SceneManager;
-  rubiksMesh: RubiksMesh;
+  getRubiksMesh: () => RubiksMesh;
   getCubeState: () => CubeState;
-  moveQueue: MoveQueue;
+  getMoveQueue: () => MoveQueue;
+  /** 可選條件（例如打亂中、暫停中或彈窗開啟時停用拖曳轉層） */
+  canDrag?: () => boolean;
+  /** 玩家完成拖曳並產生標準 MoveCommand 時的回呼（經此送進狀態機與佇列） */
+  onCommitMove?: (command: MoveCommand) => void;
 }
 
 /**
@@ -123,9 +127,11 @@ export interface DragControllerOptions {
  */
 export class DragController {
   private readonly sceneManager: SceneManager;
-  private readonly rubiksMesh: RubiksMesh;
+  private readonly getRubiksMesh: () => RubiksMesh;
   private readonly getCubeState: () => CubeState;
-  private readonly moveQueue: MoveQueue;
+  private readonly getMoveQueue: () => MoveQueue;
+  private readonly canDrag?: () => boolean;
+  private readonly onCommitMove?: (command: MoveCommand) => void;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -134,9 +140,11 @@ export class DragController {
 
   constructor(options: DragControllerOptions) {
     this.sceneManager = options.sceneManager;
-    this.rubiksMesh = options.rubiksMesh;
+    this.getRubiksMesh = options.getRubiksMesh;
     this.getCubeState = options.getCubeState;
-    this.moveQueue = options.moveQueue;
+    this.getMoveQueue = options.getMoveQueue;
+    this.canDrag = options.canDrag;
+    this.onCommitMove = options.onCommitMove;
   }
 
   /** 是否正在進行方塊拖曳操作（供鍵盤等其他輸入端避免同時衝突） */
@@ -177,7 +185,10 @@ export class DragController {
   private readonly handlePointerDown = (event: PointerEvent): void => {
     // 僅左鍵觸發轉層；右鍵與中鍵直接交由 OrbitControls 處理轉視角／縮放
     if (event.button !== 0) return;
-    if (this.session || this.moveQueue.isBusy || this.rubiksMesh.isBusy) return;
+    if (this.canDrag && !this.canDrag()) return;
+    const rubiksMesh = this.getRubiksMesh();
+    const moveQueue = this.getMoveQueue();
+    if (this.session || moveQueue.isBusy || rubiksMesh.isBusy) return;
 
     const canvas = this.sceneManager.renderer.domElement;
     const rect = canvas.getBoundingClientRect();
@@ -187,7 +198,7 @@ export class DragController {
     this.pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(this.pointerNdc, this.sceneManager.camera);
-    const hits = this.raycaster.intersectObjects(this.rubiksMesh.group.children, true);
+    const hits = this.raycaster.intersectObjects(rubiksMesh.group.children, true);
     if (hits.length === 0) {
       // 未命中方塊（點擊背景）：保留 OrbitControls 啟用，讓左鍵拖曳背景旋轉視角
       return;
@@ -258,7 +269,7 @@ export class DragController {
     const angle =
       (projectedPx / PIXELS_PER_90_DEG) * (Math.PI / 2) * locked.positiveDragDirection;
     locked.currentAngle = angle;
-    this.rubiksMesh.setInteractiveDragAngle(angle);
+    this.getRubiksMesh().setInteractiveDragAngle(angle);
   };
 
   /** 超過 10px 死區後，透過螢幕切線投影與叉積鎖定本次拖曳之旋轉軸、層與方向 */
@@ -331,7 +342,7 @@ export class DragController {
       }
     }
 
-    this.rubiksMesh.beginInteractiveDrag(axis, affectedIds);
+    this.getRubiksMesh().beginInteractiveDrag(axis, affectedIds);
     session.locked = {
       axis,
       layerIndex,
@@ -376,10 +387,11 @@ export class DragController {
     const normalizedMod4 = ((snappedSteps % 4) + 4) % 4;
     const state = this.getCubeState();
 
+    const rubiksMesh = this.getRubiksMesh();
     if (normalizedMod4 === 0) {
       // 吸附回原位（取消本次轉動，不改動 CubeState）
-      this.rubiksMesh.cancelInteractiveDrag(() => {
-        this.rubiksMesh.syncFromState(state);
+      rubiksMesh.cancelInteractiveDrag(() => {
+        rubiksMesh.syncFromState(state);
       });
       return;
     }
@@ -404,8 +416,12 @@ export class DragController {
     command.notation = formatMove(command, state.size);
 
     // 通知 RubiksMesh 由目前拖曳角度無縫補完剩餘角度，並經 MoveQueue 原子更新 CubeState
-    this.rubiksMesh.prepareCommitFromDrag(snappedSteps * quarterPi);
-    this.moveQueue.enqueue(command);
+    rubiksMesh.prepareCommitFromDrag(snappedSteps * quarterPi);
+    if (this.onCommitMove) {
+      this.onCommitMove(command);
+    } else {
+      this.getMoveQueue().enqueue(command);
+    }
   };
 
   private readonly handlePointerCancel = (event: PointerEvent): void => {
@@ -418,14 +434,20 @@ export class DragController {
     this.abortSession();
   };
 
+  /** 外部強制中止進行中的拖曳（例如 Reset 或切換尺寸時） */
+  public cancelActiveDrag(): void {
+    this.abortSession();
+  }
+
   private abortSession(): void {
     const hadLocked = Boolean(this.session?.locked);
     this.session = null;
     this.sceneManager.controls.enabled = true;
     if (hadLocked) {
       const state = this.getCubeState();
-      this.rubiksMesh.cancelInteractiveDrag(() => {
-        this.rubiksMesh.syncFromState(state);
+      const rubiksMesh = this.getRubiksMesh();
+      rubiksMesh.cancelInteractiveDrag(() => {
+        rubiksMesh.syncFromState(state);
       });
     }
   }

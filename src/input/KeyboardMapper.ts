@@ -28,25 +28,34 @@ export interface KeyboardMapperOptions {
   getSize: () => CubeSize;
   /** 轉化完成後派發標準化 MoveCommand */
   onMove: (command: MoveCommand) => void;
-  /** 可選輸入允許條件（例如滑鼠正在拖曳轉層時暫停鍵盤轉動） */
-  canAcceptInput?: () => boolean;
+  /** 可選輸入允許條件（例如滑鼠正在拖曳轉層、打亂或暫停時停用面轉鍵） */
+  canAcceptMove?: () => boolean;
+  /** 空白鍵回呼：觸發打亂或跳過打亂動畫（SPEC §6 & §12） */
+  onScramble?: () => void;
+  /** Esc 鍵回呼：計時暫停／繼續或關閉彈窗 */
+  onEscape?: () => void;
 }
 
 /**
- * 鍵盤記號模式輸入對應（階段 3）：
- * - U / D / L / R / F / B：順時針 90°
- * - Shift + 面鍵：逆時針 90°
+ * 鍵盤記號模式輸入對應（階段 3 + 階段 5 系統鍵）：
+ * - U / D / L / R / F / B：順時針 90°；Shift + 面鍵：逆時針 90°
+ * - Space：打亂／跳過打亂動畫（永不誤觸聚焦按鈕）
+ * - Escape：暫停／繼續或關閉彈窗
  */
 export class KeyboardMapper {
   private readonly getSize: () => CubeSize;
   private readonly onMove: (command: MoveCommand) => void;
-  private readonly canAcceptInput?: () => boolean;
+  private readonly canAcceptMove?: () => boolean;
+  private readonly onScramble?: () => void;
+  private readonly onEscape?: () => void;
   private attached = false;
 
   constructor(options: KeyboardMapperOptions) {
     this.getSize = options.getSize;
     this.onMove = options.onMove;
-    this.canAcceptInput = options.canAcceptInput;
+    this.canAcceptMove = options.canAcceptMove;
+    this.onScramble = options.onScramble;
+    this.onEscape = options.onEscape;
   }
 
   public attach(): void {
@@ -65,7 +74,24 @@ export class KeyboardMapper {
     // 略過系統長按連發、瀏覽器快捷鍵（Ctrl/Alt/Meta）以及文字輸入框焦點
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
-    if (this.canAcceptInput && !this.canAcceptInput()) return;
+
+    if (event.code === 'Escape') {
+      if (this.onEscape) {
+        event.preventDefault();
+        this.onEscape();
+      }
+      return;
+    }
+
+    if (event.code === 'Space') {
+      if (this.onScramble) {
+        event.preventDefault();
+        this.onScramble();
+      }
+      return;
+    }
+
+    if (this.canAcceptMove && !this.canAcceptMove()) return;
 
     const face = NOTATION_KEY_MAP[event.code];
     if (!face) return;

@@ -103,4 +103,44 @@ describe('MoveQueue 轉動佇列', () => {
     expect(state.equalsExact(initial)).toBe(true);
     expect(queue.isBusy).toBe(false);
   });
+
+  it('flushRemaining() 可瞬間跳過剩餘打亂動畫，狀態與逐步執行完全一致', () => {
+    const expected = new CubeState(3);
+    const sequence = parseNotation("R U F' D2 L B' U2 R'", 3);
+    expected.applyMoves(sequence);
+
+    const state = new CubeState(3);
+    let abortedCount = 0;
+    let drainedCount = 0;
+    let settledCount = 0;
+
+    const queue = new MoveQueue(state, {
+      animate: (_cmd, _ids, _onComplete) => {
+        // 刻意不立即呼叫 onComplete，模擬正在播放第 1 步動畫
+      },
+      onAbortActiveAnimation: () => {
+        abortedCount += 1;
+      },
+      onMoveSettled: () => {
+        settledCount += 1;
+      },
+      onQueueDrained: () => {
+        drainedCount += 1;
+      },
+    });
+
+    queue.enqueueMany(sequence, { durationMs: 40 });
+    expect(queue.isBusy).toBe(true);
+    expect(queue.pendingCount).toBe(sequence.length - 1);
+
+    // 模擬玩家再按一次打亂鍵跳過動畫
+    queue.flushRemaining();
+
+    expect(queue.isBusy).toBe(false);
+    expect(queue.pendingCount).toBe(0);
+    expect(abortedCount).toBe(1);
+    expect(settledCount).toBe(sequence.length);
+    expect(drainedCount).toBe(1);
+    expect(state.equalsExact(expected)).toBe(true);
+  });
 });
