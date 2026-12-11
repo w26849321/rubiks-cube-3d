@@ -38,6 +38,7 @@
 
         <div class="top-actions">
           <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
+          <button type="button" id="btn-formula" class="btn-ghost">學公式</button>
           <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
           <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
           <button type="button" id="btn-reset" class="btn-ghost">重設</button>
@@ -72,6 +73,9 @@
         </div>
         <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
       </section>
+
+      <!-- 左側公式學習路徑與教學播放器抽屜（階段 7） -->
+      <aside id="formula-panel" class="formula-panel glass-panel is-hidden" aria-label="公式庫與互動教學"></aside>
 
       <!-- 右下角方位指示器 -->
       <aside class="gizmo-card glass-panel" aria-label="方位指示器">

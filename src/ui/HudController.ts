@@ -46,6 +46,7 @@ function blurOnClick(button: HTMLButtonElement, handler: () => void): void {
 export interface HudCallbacks {
   onSelectSize: (size: CubeSize) => void;
   onScrambleClick: () => void;
+  onFormulaClick: () => void;
   onUndoClick: () => void;
   onRedoClick: () => void;
   onResetClick: () => void;
@@ -66,6 +67,7 @@ export class HudController {
   private readonly timerEl: HTMLElement;
   private readonly moveCountEl: HTMLElement;
   private readonly scrambleBtn: HTMLButtonElement;
+  private readonly formulaBtn: HTMLButtonElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
@@ -118,6 +120,7 @@ export class HudController {
     this.timerEl = this.requireEl('timer-display');
     this.moveCountEl = this.requireEl('hud-moves');
     this.scrambleBtn = this.requireEl<HTMLButtonElement>('btn-scramble');
+    this.formulaBtn = this.requireEl<HTMLButtonElement>('btn-formula');
     this.undoBtn = this.requireEl<HTMLButtonElement>('btn-undo');
     this.redoBtn = this.requireEl<HTMLButtonElement>('btn-redo');
     this.resetBtn = this.requireEl<HTMLButtonElement>('btn-reset');
@@ -190,6 +193,12 @@ export class HudController {
       callbacks.onScrambleClick();
     });
 
+    blurOnClick(this.formulaBtn, () => {
+      this.closeWelcome();
+      this.closeSolvedModal();
+      callbacks.onFormulaClick();
+    });
+
     blurOnClick(this.undoBtn, () => callbacks.onUndoClick());
     blurOnClick(this.redoBtn, () => callbacks.onRedoClick());
 
@@ -208,9 +217,9 @@ export class HudController {
     });
 
     blurOnClick(this.welcomeFormulaBtn, () => {
-      this.welcomeNoticeEl.textContent =
-        '公式教學系統（L1 層先法 → L2 4LLL 與跟隨模式）將於階段 7 啟用，目前可先點「開始遊玩」體驗 3×3 / 4×4 / 5×5！';
-      this.welcomeNoticeEl.classList.remove('is-hidden');
+      this.welcomeNoticeEl.classList.add('is-hidden');
+      this.closeWelcome();
+      callbacks.onFormulaClick();
     });
 
     blurOnClick(this.welcomeHelpBtn, () => {
@@ -360,6 +369,22 @@ export class HudController {
 
     // 暫停遮罩
     this.pauseOverlay.classList.toggle('is-hidden', snapshot.phase !== 'PAUSED');
+  }
+
+  /** 切換教學模式時更新頂部按鈕狀態並隔離自由模式按鈕 */
+  public setTeachingModeActive(active: boolean): void {
+    document.body.classList.toggle('is-teaching-mode', active);
+    this.formulaBtn.classList.toggle('is-active-mode', active);
+    this.formulaBtn.textContent = active ? '回自由遊玩' : '學公式';
+    this.scrambleBtn.disabled = active;
+    this.resetBtn.disabled = active;
+    for (const btn of this.sizeButtons) {
+      btn.disabled = active;
+    }
+    if (active) {
+      this.undoBtn.disabled = true;
+      this.redoBtn.disabled = true;
+    }
   }
 
   /** 同步鍵盤模式與層深度指示（SPEC §12 第 3 輪） */

@@ -1,20 +1,30 @@
 import './styles/theme.css';
-import { CubeState } from './core/CubeState';
+import { CubeState, layerIndexFromCoord } from './core/CubeState';
+import { FORMULAS, type Formula } from './core/formulas';
+import { FormulaTrainer, type PlaybackSpeed, type TeachingMode } from './core/FormulaTrainer';
 import { GameSession } from './core/GameSession';
 import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
 import { generateScramble } from './core/scrambler';
-import type { CubeSize, MoveCommand } from './core/types';
+import type { Axis, CubeSize, MoveCommand } from './core/types';
+import { getFormulaTargetCubieIds } from './core/validate';
 import { KeyboardMapper, type KeyboardMode } from './input/KeyboardMapper';
 import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
 import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
 import {
+  FormulaPanel,
+  loadCompletedFormulaIds,
+  saveCompletedFormulaIds,
+} from './ui/FormulaPanel';
+import {
   HudController,
   loadSavedKeyboardMode,
   saveKeyboardMode,
 } from './ui/HudController';
+
+const AXIS_INDEX: Record<Axis, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
 
 function renderWebGLFallback(root: HTMLElement): void {
   root.innerHTML = `
@@ -35,12 +45,27 @@ function getScrambleStepDuration(size: CubeSize): number {
   return 22;
 }
 
+/** 取得目前 CubeState 中屬於指令轉動層的 cubie IDs（供 3D 層高亮使用） */
+function getLayerCubieIds(state: CubeState, command: MoveCommand | null): number[] {
+  if (!command) return [];
+  const axisIdx = AXIS_INDEX[command.axis];
+  const layerSet = new Set(command.layers);
+  const ids: number[] = [];
+  for (const c of state.getCubies()) {
+    if (layerSet.has(layerIndexFromCoord(c.position[axisIdx], state.size))) {
+      ids.push(c.id);
+    }
+  }
+  return ids;
+}
+
 function bootstrap(): void {
   const appRoot = document.getElementById('app');
   const sceneContainer = document.getElementById('scene-container');
   const gizmoContainer = document.getElementById('orientation-gizmo');
+  const formulaPanelRoot = document.getElementById('formula-panel');
 
-  if (!appRoot || !sceneContainer || !gizmoContainer) {
+  if (!appRoot || !sceneContainer || !gizmoContainer || !formulaPanelRoot) {
     throw new Error('找不到必要的畫面容器元素');
   }
 
@@ -53,19 +78,36 @@ function bootstrap(): void {
   const sceneManager = new SceneManager(sceneContainer);
   const gizmo = new OrientationGizmo(gizmoContainer);
 
-  // 2. 遊戲狀態機、歷史堆疊與可動態切換尺寸之核心狀態／視覺網格
+  // 2. 自由遊玩狀態與獨立教學狀態（兩者完全隔離，教學不污染自由計時與紀錄）
   const gameSession = new GameSession(3);
   const moveHistory = new MoveHistory();
-  let cubeState = new CubeState(3);
-  let rubiksMesh = new RubiksMesh(cubeState);
+  let freeCubeState = new CubeState(3);
+  let activeCubeState: CubeState = freeCubeState;
+  let rubiksMesh = new RubiksMesh(activeCubeState);
   sceneManager.add(rubiksMesh.group);
+
+  let teachingActive = false;
+  let teachingCubeState: CubeState | null = null;
+  let teachingTargetCubieIds: number[] = [];
+  let demoStepTimer: number | null = null;
+
+  const trainer = new FormulaTrainer(loadCompletedFormulaIds());
 
   // eslint-disable-next-line prefer-const
   let hud: HudController;
   // eslint-disable-next-line prefer-const
+  let formulaPanel: FormulaPanel;
+  // eslint-disable-next-line prefer-const
   let dragController: DragController;
   // eslint-disable-next-line prefer-const
   let keyboardMapper: KeyboardMapper;
+
+  const clearDemoTimer = (): void => {
+    if (demoStepTimer !== null) {
+      window.clearTimeout(demoStepTimer);
+      demoStepTimer = null;
+    }
+  };
 
   const syncHistoryHud = (isSolved: boolean): void => {
     hud.syncHistory(
@@ -76,7 +118,21 @@ function bootstrap(): void {
     );
   };
 
-  const createQueue = (state: CubeState): MoveQueue =>
+  const updateTeachingHighlights = (): void => {
+    if (!teachingActive || !teachingCubeState) {
+      rubiksMesh.clearTeachingHighlights();
+      return;
+    }
+    const nextCmd = trainer.getExpectedNextMove();
+    if (!nextCmd) {
+      rubiksMesh.clearTeachingHighlights();
+      return;
+    }
+    const layerIds = getLayerCubieIds(teachingCubeState, nextCmd);
+    rubiksMesh.setTeachingHighlights(layerIds, teachingTargetCubieIds);
+  };
+
+  const createFreeQueue = (state: CubeState): MoveQueue =>
     new MoveQueue(state, {
       animate: (command, affectedCubieIds, onComplete, durationMs) => {
         rubiksMesh.animateMove(command, affectedCubieIds, onComplete, durationMs);
@@ -88,12 +144,9 @@ function bootstrap(): void {
         if (!flushing) {
           rubiksMesh.syncFromState(currentState);
         }
-
-        // 打亂步驟不觸發還原結算
         if (gameSession.getPhase() === 'SCRAMBLING') {
           return;
         }
-
         const isSolved = currentState.isSolved();
         syncHistoryHud(isSolved);
 
@@ -113,23 +166,209 @@ function bootstrap(): void {
       },
     });
 
-  let moveQueue = createQueue(cubeState);
+  const createTeachingQueue = (state: CubeState): MoveQueue =>
+    new MoveQueue(state, {
+      animate: (command, affectedCubieIds, onComplete, durationMs) => {
+        rubiksMesh.animateMove(command, affectedCubieIds, onComplete, durationMs);
+      },
+      onAbortActiveAnimation: () => {
+        rubiksMesh.finishActiveAnimationImmediately();
+      },
+      onMoveSettled: (_command, currentState) => {
+        rubiksMesh.syncFromState(currentState);
+        updateTeachingHighlights();
+        formulaPanel.render();
 
+        if (teachingActive && trainer.getMode() === 'demo' && trainer.isPlaying()) {
+          if (trainer.isAtEnd()) {
+            trainer.setPlaying(false);
+            formulaPanel.render();
+          } else {
+            const gapMs = Math.round(170 / trainer.getSpeed());
+            clearDemoTimer();
+            demoStepTimer = window.setTimeout(() => {
+              demoStepTimer = null;
+              playNextDemoStep();
+            }, gapMs);
+          }
+        }
+      },
+    });
+
+  let freeQueue = createFreeQueue(freeCubeState);
+  let activeQueue: MoveQueue = freeQueue;
+
+  /** 依指定 CubeState 重建 3D Mesh（尺寸不同或切換自由／教學狀態時共用） */
+  const mountStateToMesh = (state: CubeState): void => {
+    activeCubeState = state;
+    if (rubiksMesh.size !== state.size) {
+      sceneManager.scene.remove(rubiksMesh.group);
+      rubiksMesh.dispose();
+      rubiksMesh = new RubiksMesh(state);
+      sceneManager.add(rubiksMesh.group);
+    } else {
+      rubiksMesh.finishActiveAnimationImmediately();
+      rubiksMesh.syncFromState(state);
+    }
+  };
+
+  // ==================== 教學模式控制邏輯 ====================
+  const playNextDemoStep = (): void => {
+    if (!teachingActive || !trainer.isPlaying()) return;
+    const nextCmd = trainer.consumeStepForward();
+    if (!nextCmd) {
+      trainer.setPlaying(false);
+      formulaPanel.render();
+      return;
+    }
+    formulaPanel.render();
+    activeQueue.enqueue(nextCmd, {
+      durationMs: trainer.getStepAnimationDurationMs(nextCmd),
+    });
+  };
+
+  /** 載入並擺盤選定公式（setup 後先停住供玩家觀察，不自動播放） */
+  const loadTeachingFormula = (formula: Formula): void => {
+    clearDemoTimer();
+    dragController.cancelActiveDrag();
+    activeQueue.clearAll();
+
+    const setupMoves = trainer.selectFormula(formula);
+    teachingCubeState = new CubeState(formula.size);
+    teachingCubeState.applyMoves(setupMoves);
+    teachingTargetCubieIds = getFormulaTargetCubieIds(formula);
+
+    mountStateToMesh(teachingCubeState);
+    activeQueue = createTeachingQueue(teachingCubeState);
+    updateTeachingHighlights();
+
+    const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
+    hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, formula.size);
+    formulaPanel.render();
+  };
+
+  const enterTeachingMode = (): void => {
+    if (teachingActive) return;
+
+    dragController.cancelActiveDrag();
+    freeQueue.clearAll();
+
+    // 若自由遊玩正在計時，自動暫停以保護自由紀錄不被污染
+    if (gameSession.getPhase() === 'SOLVING') {
+      gameSession.pause(performance.now());
+    }
+
+    teachingActive = true;
+    hud.setTeachingModeActive(true);
+    formulaPanel.open();
+
+    const initialFormula =
+      trainer.getFormula() ?? trainer.getRecommendedNext(FORMULAS) ?? FORMULAS[0];
+    loadTeachingFormula(initialFormula);
+  };
+
+  const exitTeachingMode = (): void => {
+    if (!teachingActive) return;
+
+    clearDemoTimer();
+    trainer.setPlaying(false);
+    dragController.cancelActiveDrag();
+    activeQueue.clearAll();
+    rubiksMesh.clearTeachingHighlights();
+
+    teachingActive = false;
+    teachingCubeState = null;
+    teachingTargetCubieIds = [];
+
+    formulaPanel.close();
+    hud.setTeachingModeActive(false);
+
+    // 完整還原進入教學前的自由遊玩方塊狀態、佇列與 HUD
+    mountStateToMesh(freeCubeState);
+    activeQueue = freeQueue;
+    const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
+    hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, freeCubeState.size);
+    syncHistoryHud(freeCubeState.isSolved());
+    hud.syncSession(gameSession.getSnapshot(performance.now()));
+  };
+
+  const handleToggleFormulaMode = (): void => {
+    if (teachingActive) {
+      exitTeachingMode();
+    } else {
+      enterTeachingMode();
+    }
+  };
+
+  const handleTeachingFollowMove = (command: MoveCommand): void => {
+    if (!teachingActive || !teachingCubeState) return;
+    hud.markFirstInteractionDone();
+
+    const evalRes = trainer.evaluateFollowMove(command);
+    switch (evalRes.outcome) {
+      case 'y_rotation':
+        formulaPanel.setFollowFeedback('已整顆旋轉調整方向（容錯不判錯）');
+        activeQueue.enqueue(command, { durationMs: 150 });
+        break;
+
+      case 'half_turn_progress':
+        formulaPanel.setFollowFeedback(`再轉一次完成 ${evalRes.expectedNotation}（1/2）`);
+        activeQueue.enqueue(command, { durationMs: 130 });
+        break;
+
+      case 'half_turn_cancelled':
+        formulaPanel.setFollowFeedback(null);
+        activeQueue.enqueue(command, { durationMs: 130 });
+        break;
+
+      case 'correct':
+        if (evalRes.completedFormula) {
+          saveCompletedFormulaIds(trainer.getCompletedIds());
+          formulaPanel.setFollowFeedback(null, true);
+        } else {
+          formulaPanel.setFollowFeedback(null);
+        }
+        activeQueue.enqueue(command, { durationMs: 140 });
+        break;
+
+      case 'mistake_reverted':
+        formulaPanel.setFollowFeedback('已復原錯步，請繼續下一步！');
+        activeQueue.enqueue(command, { durationMs: 130 });
+        break;
+
+      case 'mistake':
+        formulaPanel.setFollowFeedback(null);
+        activeQueue.enqueue(command, { durationMs: 140 });
+        break;
+
+      case 'blocked_by_mistake':
+        // 尚有未復原錯步：若來自拖曳則彈回原位並提示先復原該步
+        rubiksMesh.cancelInteractiveDrag(() => {
+          if (teachingCubeState) rubiksMesh.syncFromState(teachingCubeState);
+        });
+        formulaPanel.render();
+        break;
+
+      case 'already_completed':
+        rubiksMesh.cancelInteractiveDrag(() => {
+          if (teachingCubeState) rubiksMesh.syncFromState(teachingCubeState);
+        });
+        break;
+    }
+  };
+
+  // ==================== 自由遊玩控制邏輯 ====================
   const rebuildForSize = (nextSize: CubeSize): void => {
     dragController.cancelActiveDrag();
-    moveQueue.clearAll();
+    freeQueue.clearAll();
     moveHistory.clear();
 
-    sceneManager.scene.remove(rubiksMesh.group);
-    rubiksMesh.dispose();
-
-    cubeState = new CubeState(nextSize);
-    rubiksMesh = new RubiksMesh(cubeState);
-    sceneManager.add(rubiksMesh.group);
-    moveQueue = createQueue(cubeState);
+    freeCubeState = new CubeState(nextSize);
+    mountStateToMesh(freeCubeState);
+    freeQueue = createFreeQueue(freeCubeState);
+    activeQueue = freeQueue;
 
     gameSession.reset(nextSize);
-    // 切換尺寸後將層深度夾限至新尺寸合法範圍
     const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
     hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, nextSize);
     syncHistoryHud(true);
@@ -138,43 +377,43 @@ function bootstrap(): void {
 
   const executeReset = (): void => {
     dragController.cancelActiveDrag();
-    moveQueue.clearAll();
+    freeQueue.clearAll();
     moveHistory.clear();
 
-    cubeState.reset();
-    rubiksMesh.syncFromState(cubeState);
+    freeCubeState.reset();
+    rubiksMesh.syncFromState(freeCubeState);
 
-    gameSession.reset(cubeState.size);
+    gameSession.reset(freeCubeState.size);
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
   };
 
   const executeScramble = (): void => {
     dragController.cancelActiveDrag();
-    moveQueue.clearAll();
+    freeQueue.clearAll();
     moveHistory.clear();
 
-    cubeState.reset();
-    rubiksMesh.syncFromState(cubeState);
+    freeCubeState.reset();
+    rubiksMesh.syncFromState(freeCubeState);
 
-    const { commands, notation } = generateScramble(cubeState.size);
+    const { commands, notation } = generateScramble(freeCubeState.size);
     moveHistory.pushScrambleMoves(commands);
     gameSession.startScramble(notation);
     syncHistoryHud(false);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
 
-    moveQueue.enqueueMany(commands, {
-      durationMs: getScrambleStepDuration(cubeState.size),
+    freeQueue.enqueueMany(commands, {
+      durationMs: getScrambleStepDuration(freeCubeState.size),
     });
   };
 
   const handleScrambleAction = (): void => {
-    // 若正在播放打亂動畫，再按一次打亂鍵即可瞬間跳過完成（SPEC §12 第 5 輪）
+    if (teachingActive) return;
+
     if (gameSession.getPhase() === 'SCRAMBLING') {
-      moveQueue.flushRemaining();
+      freeQueue.flushRemaining();
       return;
     }
-
     if (hud.isBlockingModalOpen()) return;
 
     if (gameSession.needsConfirmationToReset()) {
@@ -185,11 +424,11 @@ function bootstrap(): void {
       );
       return;
     }
-
     executeScramble();
   };
 
   const handleResetAction = (): void => {
+    if (teachingActive) return;
     if (gameSession.needsConfirmationToReset()) {
       hud.openConfirmModal(
         '確定重設方塊？',
@@ -202,7 +441,7 @@ function bootstrap(): void {
   };
 
   const handleSelectSize = (nextSize: CubeSize): void => {
-    if (nextSize === cubeState.size) return;
+    if (teachingActive || nextSize === freeCubeState.size) return;
 
     if (gameSession.needsConfirmationToReset()) {
       hud.openConfirmModal(
@@ -212,11 +451,11 @@ function bootstrap(): void {
       );
       return;
     }
-
     rebuildForSize(nextSize);
   };
 
   const handleTogglePause = (): void => {
+    if (teachingActive) return;
     const phase = gameSession.getPhase();
     if (phase === 'SOLVING') {
       dragController.cancelActiveDrag();
@@ -229,43 +468,61 @@ function bootstrap(): void {
   };
 
   const canPlayerTurnCube = (): boolean => {
-    const phase = gameSession.getPhase();
-    if (phase === 'SCRAMBLING' || phase === 'PAUSED') return false;
     if (hud.isBlockingModalOpen()) return false;
-    return true;
+    if (teachingActive) {
+      return trainer.getMode() === 'follow' && !activeQueue.isBusy;
+    }
+    const phase = gameSession.getPhase();
+    return phase !== 'SCRAMBLING' && phase !== 'PAUSED';
   };
 
   const handlePlayerMove = (command: MoveCommand): void => {
+    if (teachingActive) {
+      handleTeachingFollowMove(command);
+      return;
+    }
+
     hud.markFirstInteractionDone();
     const now = performance.now();
     moveHistory.pushPlayerMove(command);
     gameSession.onPlayerMoveStarted(command, now);
     hud.syncSession(gameSession.getSnapshot(now));
-    syncHistoryHud(cubeState.isSolved());
-    moveQueue.enqueue(command);
+    syncHistoryHud(freeCubeState.isSolved());
+    freeQueue.enqueue(command);
   };
 
   const handleUndo = (): void => {
+    if (teachingActive) {
+      // 教學跟隨模式有錯步時，Ctrl+Z / Backspace 亦支援一鍵復原錯步
+      if (trainer.getMode() === 'follow' && trainer.getMistake() && !activeQueue.isBusy) {
+        const undo = trainer.consumeMistakeUndo();
+        if (undo) {
+          formulaPanel.clearFollowFeedback();
+          activeQueue.enqueue(undo, { durationMs: 130 });
+        }
+      }
+      return;
+    }
+
     if (!canPlayerTurnCube() || dragController.isDragging) return;
-    const undone = moveHistory.popUndo(cubeState.size);
+    const undone = moveHistory.popUndo(freeCubeState.size);
     if (!undone) return;
 
-    // Undo 不計 HTM 步數，但標記本局為輔助（SPEC §12 第 5 輪）
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
-    syncHistoryHud(cubeState.isSolved());
-    moveQueue.enqueue(undone.inverseCommand, { durationMs: 115 });
+    syncHistoryHud(freeCubeState.isSolved());
+    freeQueue.enqueue(undone.inverseCommand, { durationMs: 115 });
   };
 
   const handleRedo = (): void => {
-    if (!canPlayerTurnCube() || dragController.isDragging) return;
+    if (teachingActive || !canPlayerTurnCube() || dragController.isDragging) return;
     const redone = moveHistory.popRedo();
     if (!redone) return;
 
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
-    syncHistoryHud(cubeState.isSolved());
-    moveQueue.enqueue(redone.command, { durationMs: 115 });
+    syncHistoryHud(freeCubeState.isSolved());
+    freeQueue.enqueue(redone.command, { durationMs: 115 });
   };
 
   const handleToggleKeyboardMode = (): void => {
@@ -273,13 +530,14 @@ function bootstrap(): void {
       keyboardMapper.getMode() === 'notation' ? 'speed' : 'notation';
     keyboardMapper.setMode(nextMode);
     saveKeyboardMode(nextMode);
-    hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), cubeState.size);
+    hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   };
 
-  // 3. HUD 控制器
+  // 3. 初始化 HUD 與左側公式教學面板
   hud = new HudController({
     onSelectSize: handleSelectSize,
     onScrambleClick: handleScrambleAction,
+    onFormulaClick: handleToggleFormulaMode,
     onUndoClick: handleUndo,
     onRedoClick: handleRedo,
     onResetClick: handleResetAction,
@@ -287,46 +545,123 @@ function bootstrap(): void {
     onToggleKeyboardMode: handleToggleKeyboardMode,
   });
 
-  // 4. 滑鼠拖曳貼紙轉層
+  formulaPanel = new FormulaPanel(formulaPanelRoot, trainer, {
+    onClose: exitTeachingMode,
+    onSelectFormula: (formula) => loadTeachingFormula(formula),
+    onModeChange: (mode: TeachingMode) => {
+      clearDemoTimer();
+      trainer.setMode(mode);
+      const current = trainer.getFormula();
+      if (current) {
+        // 切換模式時重新擺好標準情境，避免停在半途中造成困惑
+        loadTeachingFormula(current);
+      } else {
+        formulaPanel.render();
+      }
+    },
+    onSetupReset: () => {
+      const current = trainer.getFormula();
+      if (current) loadTeachingFormula(current);
+    },
+    onTogglePlay: () => {
+      if (trainer.isPlaying()) {
+        clearDemoTimer();
+        trainer.setPlaying(false);
+        formulaPanel.render();
+      } else {
+        trainer.setPlaying(true);
+        formulaPanel.render();
+        if (!activeQueue.isBusy) {
+          playNextDemoStep();
+        }
+      }
+    },
+    onStepPrev: () => {
+      if (activeQueue.isBusy) return;
+      clearDemoTimer();
+      const prevUndo = trainer.consumeStepBackward();
+      if (!prevUndo) return;
+      formulaPanel.render();
+      activeQueue.enqueue(prevUndo, {
+        durationMs: trainer.getStepAnimationDurationMs(prevUndo),
+      });
+    },
+    onStepNext: () => {
+      if (activeQueue.isBusy) return;
+      clearDemoTimer();
+      trainer.setPlaying(false);
+      const nextCmd = trainer.consumeStepForward();
+      if (!nextCmd) return;
+      formulaPanel.render();
+      activeQueue.enqueue(nextCmd, {
+        durationMs: trainer.getStepAnimationDurationMs(nextCmd),
+      });
+    },
+    onReplay: () => {
+      const current = trainer.getFormula();
+      if (!current) return;
+      loadTeachingFormula(current);
+      trainer.setPlaying(true);
+      formulaPanel.render();
+      playNextDemoStep();
+    },
+    onSpeedChange: (speed: PlaybackSpeed) => {
+      trainer.setSpeed(speed);
+      formulaPanel.render();
+    },
+    onUndoMistake: () => {
+      if (activeQueue.isBusy) return;
+      const undo = trainer.consumeMistakeUndo();
+      if (!undo) return;
+      formulaPanel.render();
+      activeQueue.enqueue(undo, { durationMs: 140 });
+    },
+  });
+
+  // 4. 滑鼠拖曳貼紙轉層（自動跟隨目前 activeCubeState 與 activeQueue）
   dragController = new DragController({
     sceneManager,
     getRubiksMesh: () => rubiksMesh,
-    getCubeState: () => cubeState,
-    getMoveQueue: () => moveQueue,
+    getCubeState: () => activeCubeState,
+    getMoveQueue: () => activeQueue,
     canDrag: canPlayerTurnCube,
     onCommitMove: handlePlayerMove,
   });
   dragController.attach();
 
-  // 5. 鍵盤輸入（雙模式 + Alt 寬轉 + 1/2/3 層深度 + Undo/Redo + Space/Esc）
+  // 5. 鍵盤輸入
   const initialKbMode = loadSavedKeyboardMode();
   keyboardMapper = new KeyboardMapper({
-    getSize: () => cubeState.size,
+    getSize: () => activeCubeState.size,
     onMove: handlePlayerMove,
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
     onRedo: handleRedo,
     onLayerDepthChange: (depth) => {
-      hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, cubeState.size);
+      hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, activeCubeState.size);
     },
     onEscape: () => {
       if (hud.closeTopModalOnEscape()) return;
+      if (teachingActive) {
+        exitTeachingMode();
+        return;
+      }
       handleTogglePause();
     },
     initialMode: initialKbMode,
   });
   keyboardMapper.attach();
 
-  hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), cubeState.size);
+  hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
 
-  // 6. 主渲染迴圈：驅動動畫、方位指示器與即時計時數字
+  // 6. 主渲染迴圈
   sceneManager.onFrame((now) => {
     rubiksMesh.updateAnimation(now);
     gizmo.syncWithCamera(sceneManager.camera);
-    if (gameSession.getPhase() === 'SOLVING') {
+    if (!teachingActive && gameSession.getPhase() === 'SOLVING') {
       hud.updateTimer(gameSession.computeElapsedMs(now));
     }
   });

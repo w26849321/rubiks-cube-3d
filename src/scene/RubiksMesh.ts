@@ -93,9 +93,15 @@ export class RubiksMesh {
   private readonly step: number;
   private readonly bodyGeometry: RoundedBoxGeometry;
   private readonly stickerGeometry: THREE.ShapeGeometry;
+  private readonly layerHighlightGeometry: THREE.BoxGeometry;
+  private readonly targetOutlineGeometry: THREE.EdgesGeometry;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
+  private readonly layerHighlightMaterial: THREE.MeshBasicMaterial;
+  private readonly targetOutlineMaterial: THREE.LineBasicMaterial;
   private readonly stickerMaterials: Record<FaceColor, THREE.MeshStandardMaterial>;
   private readonly cubieMap = new Map<number, THREE.Group>();
+  private readonly layerOverlayMap = new Map<number, THREE.Mesh>();
+  private readonly targetOutlineMap = new Map<number, THREE.LineSegments>();
   private readonly pivot = new THREE.Group();
   private readonly scratchMatrix = new THREE.Matrix4();
   private activeAnimation: ActiveLayerAnimation | null = null;
@@ -116,11 +122,36 @@ export class RubiksMesh {
 
     this.bodyGeometry = new RoundedBoxGeometry(cubieSize, cubieSize, cubieSize, 2, bodyRadius);
     this.stickerGeometry = createRoundedStickerGeometry(stickerSize, stickerRadius);
+    this.layerHighlightGeometry = new THREE.BoxGeometry(
+      cubieSize * 1.03,
+      cubieSize * 1.03,
+      cubieSize * 1.03,
+    );
+    const outlineBox = new THREE.BoxGeometry(
+      cubieSize * 1.045,
+      cubieSize * 1.045,
+      cubieSize * 1.045,
+    );
+    this.targetOutlineGeometry = new THREE.EdgesGeometry(outlineBox);
+    outlineBox.dispose();
 
     this.bodyMaterial = new THREE.MeshStandardMaterial({
       color: 0x11151d,
       roughness: 0.42,
       metalness: 0.08,
+    });
+
+    // 教學用：當前待轉層柔和高亮（青藍色半透明罩）與目標塊琥珀橘描邊
+    this.layerHighlightMaterial = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    this.targetOutlineMaterial = new THREE.LineBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.95,
     });
 
     this.stickerMaterials = {
@@ -370,6 +401,55 @@ export class RubiksMesh {
     }
   }
 
+  /**
+   * 教學模式 3D 視覺輔助（SPEC §7 & §12 第 2 輪）：
+   * - layerCubieIds：當前下一步待轉層加上柔和青藍高亮
+   * - targetCubieIds：本公式實際會移動／翻轉的目標塊加上琥珀橘描邊
+   * 兩者皆停用 raycast，絕不干擾滑鼠拖曳貼紙操作。
+   */
+  public setTeachingHighlights(
+    layerCubieIds: readonly number[],
+    targetCubieIds: readonly number[],
+  ): void {
+    const layerSet = new Set(layerCubieIds);
+    const targetSet = new Set(targetCubieIds);
+
+    for (const [id, cubieGroup] of this.cubieMap.entries()) {
+      const wantLayer = layerSet.has(id);
+      let overlay = this.layerOverlayMap.get(id);
+      if (wantLayer && !overlay) {
+        overlay = new THREE.Mesh(this.layerHighlightGeometry, this.layerHighlightMaterial);
+        overlay.raycast = () => {};
+        cubieGroup.add(overlay);
+        this.layerOverlayMap.set(id, overlay);
+      }
+      if (overlay) overlay.visible = wantLayer;
+
+      const wantTarget = targetSet.has(id);
+      let outline = this.targetOutlineMap.get(id);
+      if (wantTarget && !outline) {
+        outline = new THREE.LineSegments(
+          this.targetOutlineGeometry,
+          this.targetOutlineMaterial,
+        );
+        outline.raycast = () => {};
+        cubieGroup.add(outline);
+        this.targetOutlineMap.set(id, outline);
+      }
+      if (outline) outline.visible = wantTarget;
+    }
+  }
+
+  /** 清除全部教學層高亮與目標塊描邊 */
+  public clearTeachingHighlights(): void {
+    for (const overlay of this.layerOverlayMap.values()) {
+      overlay.visible = false;
+    }
+    for (const outline of this.targetOutlineMap.values()) {
+      outline.visible = false;
+    }
+  }
+
   /** 立即中止並清除進行中的旋轉動畫與暫時 pivot（供跳過打亂或重設使用） */
   public finishActiveAnimationImmediately(): void {
     const meshes = this.activeAnimation?.meshes ?? this.interactiveDrag?.meshes ?? [];
@@ -389,7 +469,11 @@ export class RubiksMesh {
     this.finishActiveAnimationImmediately();
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
+    this.layerHighlightGeometry.dispose();
+    this.targetOutlineGeometry.dispose();
     this.bodyMaterial.dispose();
+    this.layerHighlightMaterial.dispose();
+    this.targetOutlineMaterial.dispose();
     for (const mat of Object.values(this.stickerMaterials)) {
       mat.dispose();
     }
