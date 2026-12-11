@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D 魔術方塊</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <div id="scene-container" class="scene-container" aria-label="3D 魔術方塊視圖"></div>
+
+      <header class="top-bar glass-panel">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1 class="brand-title">3D 魔術方塊</h1>
+          <span class="brand-badge tabular-nums">3×3</span>
+        </div>
+        <p class="hint-text">拖曳畫面旋轉視角・滾輪縮放</p>
+      </header>
+
+      <aside class="gizmo-card glass-panel" aria-label="方位指示器">
+        <div id="orientation-gizmo" class="gizmo-canvas-host"></div>
+        <span class="gizmo-caption">方位指示</span>
+      </aside>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

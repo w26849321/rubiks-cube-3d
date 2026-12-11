@@ -1,0 +1,170 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+/** 建立方塊下方的柔和接觸陰影貼圖（避免高成本即時 shadow map，確保 5×5 流暢） */
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const center = size / 2;
+    const grad = ctx.createRadialGradient(center, center, 8, center, center, center);
+    grad.addColorStop(0, 'rgba(3, 6, 14, 0.56)');
+    grad.addColorStop(0.45, 'rgba(3, 6, 14, 0.24)');
+    grad.addColorStop(0.78, 'rgba(3, 6, 14, 0.06)');
+    grad.addColorStop(1, 'rgba(3, 6, 14, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** 檢查瀏覽器是否支援 WebGL */
+export function isWebGLAvailable(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(
+      window.WebGLRenderingContext &&
+        (canvas.getContext('webgl2') || canvas.getContext('webgl')),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 主 3D 場景管理器：負責相機、光源、柔和接觸陰影與 OrbitControls。
+ * 預設相機位於第一象限斜上方，同時清楚呈現 U（白）/ F（綠）/ R（紅）三面。
+ */
+export class SceneManager {
+  public readonly scene = new THREE.Scene();
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly controls: OrbitControls;
+
+  private readonly container: HTMLElement;
+  private readonly shadowGeometry: THREE.PlaneGeometry;
+  private readonly shadowTexture: THREE.CanvasTexture;
+  private readonly shadowMaterial: THREE.MeshBasicMaterial;
+  private readonly frameCallbacks = new Set<() => void>();
+  private rafId: number | null = null;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    this.renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    container.appendChild(this.renderer.domElement);
+
+    // 預設三面視角：+X (R 紅)、+Y (U 白)、+Z (F 綠) 同時清晰可見
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    this.camera.position.set(4.9, 4.0, 5.4);
+    this.camera.lookAt(0, 0, 0);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 4.4;
+    this.controls.maxDistance = 14;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.zoomSpeed = 0.9;
+
+    this.setupLights();
+
+    // 柔和接觸陰影平面（略低於方塊底部 y = -1.5）
+    this.shadowGeometry = new THREE.PlaneGeometry(5.2, 5.2);
+    this.shadowTexture = createContactShadowTexture();
+    this.shadowMaterial = new THREE.MeshBasicMaterial({
+      map: this.shadowTexture,
+      transparent: true,
+      depthWrite: false,
+    });
+    const shadowPlane = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = -2.18;
+    this.scene.add(shadowPlane);
+
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  private setupLights(): void {
+    // 環境光（上下雙色半球光，讓各面色彩自然）
+    const hemiLight = new THREE.HemisphereLight(0xf3f6ff, 0x22304a, 1.05);
+    this.scene.add(hemiLight);
+
+    // 主方向光（照亮 U / F / R 主視角面）
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    keyLight.position.set(6, 9, 7);
+    this.scene.add(keyLight);
+
+    // 側後方補光（轉到 B / L 面時仍保有立體層次）
+    const fillLight = new THREE.DirectionalLight(0xcbe0ff, 0.65);
+    fillLight.position.set(-7, -2, -6);
+    this.scene.add(fillLight);
+
+    // 底部柔和補光（轉看 D 黃面時不致過暗）
+    const bottomLight = new THREE.DirectionalLight(0xfff1d6, 0.42);
+    bottomLight.position.set(1, -8, 2);
+    this.scene.add(bottomLight);
+  }
+
+  public add(object: THREE.Object3D): void {
+    this.scene.add(object);
+  }
+
+  public onFrame(callback: () => void): void {
+    this.frameCallbacks.add(callback);
+  }
+
+  public start(): void {
+    if (this.rafId !== null) return;
+    const tick = (): void => {
+      this.rafId = requestAnimationFrame(tick);
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      for (const cb of this.frameCallbacks) {
+        cb();
+      }
+    };
+    tick();
+  }
+
+  private readonly handleResize = (): void => {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  public dispose(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    window.removeEventListener('resize', this.handleResize);
+    this.controls.dispose();
+    this.shadowGeometry.dispose();
+    this.shadowMaterial.dispose();
+    this.shadowTexture.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

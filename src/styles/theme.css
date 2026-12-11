@@ -1,0 +1,258 @@
+/* SPEC §12 設計系統：深藍灰徑向漸層、半透明毛玻璃面板、琥珀橘主強調色 */
+
+:root {
+  --bg-center: #243247;
+  --bg-mid: #161f2e;
+  --bg-edge: #0c111b;
+
+  --surface-glass: rgba(17, 24, 39, 0.62);
+  --surface-glass-strong: rgba(17, 24, 39, 0.8);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-accent: rgba(245, 158, 11, 0.45);
+
+  --text-primary: #f3f6fb;
+  --text-secondary: #9fb0c7;
+  --text-muted: #6e8099;
+
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-active: #d97706;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-panel: 0 12px 32px rgba(4, 8, 16, 0.42);
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: radial-gradient(
+    circle at 50% 45%,
+    var(--bg-center) 0%,
+    var(--bg-mid) 48%,
+    var(--bg-edge) 100%
+  );
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.scene-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.scene-container:active {
+  cursor: grabbing;
+}
+
+.scene-container canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 毛玻璃面板共用樣式 */
+.glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+}
+
+/* 等寬數字，避免計時器或步數跳動 */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 通用互動按鈕樣式（供後續階段一致套用） */
+.btn-accent {
+  appearance: none;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: #111827;
+  font-family: inherit;
+  font-weight: 700;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 100ms ease, box-shadow 140ms ease;
+}
+
+.btn-accent:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.35);
+}
+
+.btn-accent:active {
+  background: var(--accent-active);
+  transform: translateY(1px);
+}
+
+/* 頂部標題列：靠上居中，寬度精簡不遮擋方塊 */
+.top-bar {
+  position: fixed;
+  top: 18px;
+  left: 20px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 18px;
+  pointer-events: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.75);
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.brand-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  color: var(--accent-hover);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.hint-text {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* 右下角方位指示器卡片 */
+.gizmo-card {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 8px;
+  pointer-events: none;
+}
+
+.gizmo-canvas-host {
+  width: 108px;
+  height: 108px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gizmo-canvas-host canvas {
+  display: block;
+  width: 108px;
+  height: 108px;
+}
+
+.gizmo-caption {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+/* WebGL 不支援時的友善錯誤頁 */
+.webgl-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.webgl-fallback-card {
+  max-width: 440px;
+  padding: 28px;
+  text-align: center;
+}
+
+.webgl-fallback-card h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  color: var(--accent-hover);
+}
+
+.webgl-fallback-card p {
+  margin: 0;
+  line-height: 1.6;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 720px) {
+  .top-bar {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    justify-content: space-between;
+    padding: 8px 14px;
+  }
+
+  .hint-text {
+    display: none;
+  }
+
+  .gizmo-card {
+    right: 12px;
+    bottom: 12px;
+    padding: 8px 8px 6px;
+  }
+
+  .gizmo-canvas-host,
+  .gizmo-canvas-host canvas {
+    width: 88px;
+    height: 88px;
+  }
+}
