@@ -15,8 +15,17 @@
           <h1 class="brand-title">3D 魔術方塊</h1>
           <span class="brand-badge tabular-nums">3×3</span>
         </div>
-        <p class="hint-text">拖曳畫面旋轉視角・滾輪縮放</p>
+        <p class="hint-text">U D L R F B 轉層・Shift 逆時針・拖曳轉視角</p>
       </header>
+
+      <section class="history-bar glass-panel" aria-label="公式歷史">
+        <div class="history-meta">
+          <span class="history-label">公式歷史</span>
+          <span id="move-count" class="history-count tabular-nums">0 步</span>
+          <span id="solved-badge" class="status-badge is-solved">已還原</span>
+        </div>
+        <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
+      </section>
 
       <aside class="gizmo-card glass-panel" aria-label="方位指示器">
         <div id="orientation-gizmo" class="gizmo-canvas-host"></div>

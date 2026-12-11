@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { CubeState } from '../core/CubeState';
+import type { Axis, CubeSize, FaceColor, MoveCommand, Vec3Int } from '../core/types';
 
-export type CubeSize = 3 | 4 | 5;
+export type { CubeSize };
 export type FaceKey = 'U' | 'D' | 'F' | 'B' | 'R' | 'L';
 
 /** 西方標準配色（U白 D黃 F綠 B藍 R紅 L橙） */
@@ -14,10 +16,42 @@ export const STANDARD_FACE_COLORS: Record<FaceKey, number> = {
   L: 0xff5800,
 };
 
-interface StickerPlacement {
-  face: FaceKey;
-  position: [number, number, number];
-  rotation: [number, number, number];
+/** 邏輯顏色名稱對應至顯示色碼 */
+const FACE_COLOR_HEX: Record<FaceColor, number> = {
+  white: STANDARD_FACE_COLORS.U,
+  yellow: STANDARD_FACE_COLORS.D,
+  green: STANDARD_FACE_COLORS.F,
+  blue: STANDARD_FACE_COLORS.B,
+  red: STANDARD_FACE_COLORS.R,
+  orange: STANDARD_FACE_COLORS.L,
+};
+
+interface ActiveLayerAnimation {
+  axis: Axis;
+  targetAngle: number;
+  startTime: number;
+  durationMs: number;
+  meshes: THREE.Group[];
+  onComplete: () => void;
+}
+
+/** 依貼紙局部法向量計算在 cubie 上的偏移位置與朝向歐拉角 */
+function getStickerTransform(
+  normal: Vec3Int,
+  offset: number,
+): { position: [number, number, number]; rotation: [number, number, number] } {
+  const [nx, ny, nz] = normal;
+  if (ny === 1) return { position: [0, offset, 0], rotation: [-Math.PI / 2, 0, 0] };
+  if (ny === -1) return { position: [0, -offset, 0], rotation: [Math.PI / 2, 0, 0] };
+  if (nz === 1) return { position: [0, 0, offset], rotation: [0, 0, 0] };
+  if (nz === -1) return { position: [0, 0, -offset], rotation: [0, Math.PI, 0] };
+  if (nx === 1) return { position: [offset, 0, 0], rotation: [0, Math.PI / 2, 0] };
+  return { position: [-offset, 0, 0], rotation: [0, -Math.PI / 2, 0] };
+}
+
+/** Ease-out cubic 動畫曲線（SPEC §12 第 4 輪） */
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
 }
 
 /** 建立圓角矩形貼紙幾何體（全方塊共用，減少 draw call 與記憶體負擔） */
@@ -41,26 +75,31 @@ function createRoundedStickerGeometry(size: number, radius: number, segments = 4
 
 /**
  * N×N 魔術方塊視覺投影（參數化支援 3/4/5，不寫死 3×3 假設）
- * - 邏輯座標採整數 2i - (N - 1)，避免偶數階半整數浮點誤差，渲染時除以 2 乘間距
- * - 僅建立外殼可見 cubie：N^3 - (N - 2)^3（3×3 共 26 顆）
+ * - 完全以 CubeState 為唯一真相來源建立與同步每個 cubie Mesh
+ * - 旋轉層動畫採暫時 pivot 群組 + ease-out cubic，結束後 detach 並強制吸附回整數格點
  */
 export class RubiksMesh {
   public readonly group = new THREE.Group();
   public readonly size: CubeSize;
   public readonly cubieCount: number;
 
+  private readonly step: number;
   private readonly bodyGeometry: RoundedBoxGeometry;
   private readonly stickerGeometry: THREE.ShapeGeometry;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
-  private readonly stickerMaterials: Record<FaceKey, THREE.MeshStandardMaterial>;
+  private readonly stickerMaterials: Record<FaceColor, THREE.MeshStandardMaterial>;
+  private readonly cubieMap = new Map<number, THREE.Group>();
+  private readonly pivot = new THREE.Group();
+  private readonly scratchMatrix = new THREE.Matrix4();
+  private activeAnimation: ActiveLayerAnimation | null = null;
 
-  constructor(size: CubeSize = 3) {
-    this.size = size;
+  constructor(state: CubeState) {
+    this.size = state.size;
 
     // 固定整體視覺邊長約為 3 單位，確保 3×3 / 4×4 / 5×5 在畫面中的大小一致
     const totalExtent = 3.0;
-    const step = totalExtent / size;
-    const cubieSize = step * 0.945; // 保留 5.5% 黑色縫隙
+    this.step = totalExtent / this.size;
+    const cubieSize = this.step * 0.945; // 保留 5.5% 黑色縫隙
     const bodyRadius = cubieSize * 0.1;
     const stickerSize = cubieSize * 0.84; // 圓角貼紙略小於面，清楚露出黑框
     const stickerRadius = stickerSize * 0.14;
@@ -76,15 +115,16 @@ export class RubiksMesh {
     });
 
     this.stickerMaterials = {
-      U: this.createStickerMaterial(STANDARD_FACE_COLORS.U),
-      D: this.createStickerMaterial(STANDARD_FACE_COLORS.D),
-      F: this.createStickerMaterial(STANDARD_FACE_COLORS.F),
-      B: this.createStickerMaterial(STANDARD_FACE_COLORS.B),
-      R: this.createStickerMaterial(STANDARD_FACE_COLORS.R),
-      L: this.createStickerMaterial(STANDARD_FACE_COLORS.L),
+      white: this.createStickerMaterial(FACE_COLOR_HEX.white),
+      yellow: this.createStickerMaterial(FACE_COLOR_HEX.yellow),
+      green: this.createStickerMaterial(FACE_COLOR_HEX.green),
+      blue: this.createStickerMaterial(FACE_COLOR_HEX.blue),
+      red: this.createStickerMaterial(FACE_COLOR_HEX.red),
+      orange: this.createStickerMaterial(FACE_COLOR_HEX.orange),
     };
 
-    this.cubieCount = this.buildCubies(size, step, stickerOffset);
+    this.cubieCount = this.buildCubiesFromState(state, stickerOffset);
+    this.syncFromState(state);
   }
 
   private createStickerMaterial(color: number): THREE.MeshStandardMaterial {
@@ -97,86 +137,130 @@ export class RubiksMesh {
     });
   }
 
-  private buildCubies(n: CubeSize, step: number, stickerOffset: number): number {
-    const maxCoord = n - 1;
-    let count = 0;
+  /** 依 CubeState 建立各可見 cubie 的視覺節點並以 cubie.id 綁定 */
+  private buildCubiesFromState(state: CubeState, stickerOffset: number): number {
+    const cubies = state.getCubies();
+    for (const cubie of cubies) {
+      const cubieGroup = new THREE.Group();
+      cubieGroup.userData = { cubieId: cubie.id };
 
-    for (let ix = 0; ix < n; ix++) {
-      for (let iy = 0; iy < n; iy++) {
-        for (let iz = 0; iz < n; iz++) {
-          // 邏輯整數座標：2i - (N - 1)
-          const lx = 2 * ix - (n - 1);
-          const ly = 2 * iy - (n - 1);
-          const lz = 2 * iz - (n - 1);
+      const bodyMesh = new THREE.Mesh(this.bodyGeometry, this.bodyMaterial);
+      cubieGroup.add(bodyMesh);
 
-          // 跳過內部不可見 cubie，僅保留表面外殼
-          const isSurface =
-            Math.abs(lx) === maxCoord ||
-            Math.abs(ly) === maxCoord ||
-            Math.abs(lz) === maxCoord;
-          if (!isSurface) continue;
-
-          const cubieGroup = new THREE.Group();
-          // 渲染座標換算：(整數座標 / 2) * step
-          cubieGroup.position.set((lx / 2) * step, (ly / 2) * step, (lz / 2) * step);
-          cubieGroup.userData = { logicalCoord: [lx, ly, lz] };
-
-          const bodyMesh = new THREE.Mesh(this.bodyGeometry, this.bodyMaterial);
-          cubieGroup.add(bodyMesh);
-
-          const placements = this.getStickerPlacements(lx, ly, lz, maxCoord, stickerOffset);
-          for (const item of placements) {
-            const stickerMesh = new THREE.Mesh(
-              this.stickerGeometry,
-              this.stickerMaterials[item.face],
-            );
-            stickerMesh.position.set(...item.position);
-            stickerMesh.rotation.set(...item.rotation);
-            stickerMesh.userData = { face: item.face };
-            cubieGroup.add(stickerMesh);
-          }
-
-          this.group.add(cubieGroup);
-          count++;
-        }
+      for (const sticker of cubie.stickers) {
+        const tf = getStickerTransform(sticker.localNormal, stickerOffset);
+        const stickerMesh = new THREE.Mesh(
+          this.stickerGeometry,
+          this.stickerMaterials[sticker.color],
+        );
+        stickerMesh.position.set(...tf.position);
+        stickerMesh.rotation.set(...tf.rotation);
+        stickerMesh.userData = { cubieId: cubie.id, color: sticker.color };
+        cubieGroup.add(stickerMesh);
       }
+
+      this.cubieMap.set(cubie.id, cubieGroup);
+      this.group.add(cubieGroup);
     }
 
-    return count;
+    return cubies.length;
   }
 
-  private getStickerPlacements(
-    lx: number,
-    ly: number,
-    lz: number,
-    maxCoord: number,
-    offset: number,
-  ): StickerPlacement[] {
-    const placements: StickerPlacement[] = [];
+  /**
+   * 格點吸附演算法（Grid Snap，SPEC §3 & §10）：
+   * 原理：不依賴旋轉動畫結束後的浮點 worldMatrix，而是直接讀取 CubeState 的
+   * 整數座標 (2i - (N-1)) 與 3×3 整數正交矩陣，將其轉為精準渲染座標與四元數，
+   * 徹底消除連續旋轉造成的浮點誤差累積與方塊歪斜。
+   */
+  public syncFromState(state: CubeState): void {
+    for (const cubie of state.getCubies()) {
+      const mesh = this.cubieMap.get(cubie.id);
+      if (!mesh) continue;
 
-    if (ly === maxCoord) {
-      placements.push({ face: 'U', position: [0, offset, 0], rotation: [-Math.PI / 2, 0, 0] });
+      const [lx, ly, lz] = cubie.position;
+      mesh.position.set(
+        (lx / 2) * this.step,
+        (ly / 2) * this.step,
+        (lz / 2) * this.step,
+      );
+
+      const m = cubie.rotation;
+      this.scratchMatrix.set(
+        m[0][0], m[0][1], m[0][2], 0,
+        m[1][0], m[1][1], m[1][2], 0,
+        m[2][0], m[2][1], m[2][2], 0,
+        0, 0, 0, 1,
+      );
+      mesh.quaternion.setFromRotationMatrix(this.scratchMatrix);
+      mesh.scale.set(1, 1, 1);
     }
-    if (ly === -maxCoord) {
-      placements.push({ face: 'D', position: [0, -offset, 0], rotation: [Math.PI / 2, 0, 0] });
-    }
-    if (lz === maxCoord) {
-      placements.push({ face: 'F', position: [0, 0, offset], rotation: [0, 0, 0] });
-    }
-    if (lz === -maxCoord) {
-      placements.push({ face: 'B', position: [0, 0, -offset], rotation: [0, Math.PI, 0] });
-    }
-    if (lx === maxCoord) {
-      placements.push({ face: 'R', position: [offset, 0, 0], rotation: [0, Math.PI / 2, 0] });
-    }
-    if (lx === -maxCoord) {
-      placements.push({ face: 'L', position: [-offset, 0, 0], rotation: [0, -Math.PI / 2, 0] });
+  }
+
+  /**
+   * 啟動單層（或寬層／全顆）旋轉動畫：
+   * 將該層 cubie 掛入歸零的暫時 pivot 群組，交由 updateAnimation() 逐幀插值旋轉。
+   */
+  public animateMove(
+    command: MoveCommand,
+    affectedCubieIds: readonly number[],
+    onComplete: () => void,
+    durationMs = command.turns === 2 ? 210 : 150,
+  ): void {
+    const meshes: THREE.Group[] = [];
+    for (const id of affectedCubieIds) {
+      const mesh = this.cubieMap.get(id);
+      if (mesh) meshes.push(mesh);
     }
 
-    return placements;
+    if (durationMs <= 0 || meshes.length === 0) {
+      onComplete();
+      return;
+    }
+
+    this.pivot.position.set(0, 0, 0);
+    this.pivot.rotation.set(0, 0, 0);
+    this.group.add(this.pivot);
+
+    for (const mesh of meshes) {
+      this.pivot.add(mesh);
+    }
+
+    this.activeAnimation = {
+      axis: command.axis,
+      targetAngle: command.direction * command.turns * (Math.PI / 2),
+      startTime: performance.now(),
+      durationMs,
+      meshes,
+      onComplete,
+    };
+  }
+
+  /** 每幀由 SceneManager 呼叫，更新進行中的層旋轉動畫 */
+  public updateAnimation(now: number): void {
+    const anim = this.activeAnimation;
+    if (!anim) return;
+
+    const elapsed = Math.max(0, now - anim.startTime);
+    const rawT = Math.min(1, elapsed / anim.durationMs);
+    const easedT = easeOutCubic(rawT);
+
+    this.pivot.rotation[anim.axis] = anim.targetAngle * easedT;
+
+    if (rawT >= 1) {
+      // 動畫結束：將 cubie 從暫時 pivot 拆回主群組，隨後交由 onComplete 觸發格點吸附
+      for (const mesh of anim.meshes) {
+        this.group.add(mesh);
+      }
+      this.group.remove(this.pivot);
+      this.pivot.rotation.set(0, 0, 0);
+
+      this.activeAnimation = null;
+      anim.onComplete();
+    }
   }
 
   public dispose(): void {
+    this.activeAnimation = null;
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
     this.bodyMaterial.dispose();

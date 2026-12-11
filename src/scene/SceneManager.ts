@@ -52,7 +52,7 @@ export class SceneManager {
   private readonly shadowGeometry: THREE.PlaneGeometry;
   private readonly shadowTexture: THREE.CanvasTexture;
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
-  private readonly frameCallbacks = new Set<() => void>();
+  private readonly frameCallbacks = new Set<(now: number) => void>();
   private rafId: number | null = null;
 
   constructor(container: HTMLElement) {
@@ -129,21 +129,21 @@ export class SceneManager {
     this.scene.add(object);
   }
 
-  public onFrame(callback: () => void): void {
+  public onFrame(callback: (now: number) => void): void {
     this.frameCallbacks.add(callback);
   }
 
   public start(): void {
     if (this.rafId !== null) return;
-    const tick = (): void => {
+    const tick = (now: number): void => {
       this.rafId = requestAnimationFrame(tick);
       this.controls.update();
-      this.renderer.render(this.scene, this.camera);
       for (const cb of this.frameCallbacks) {
-        cb();
+        cb(now);
       }
+      this.renderer.render(this.scene, this.camera);
     };
-    tick();
+    this.rafId = requestAnimationFrame(tick);
   }
 
   private readonly handleResize = (): void => {
