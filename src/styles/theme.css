@@ -123,6 +123,18 @@ body {
   transform: translateY(1px);
 }
 
+.btn-accent:disabled {
+  opacity: 0.38;
+  filter: grayscale(0.45);
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
 .is-hidden {
   display: none !important;
 }
@@ -829,11 +841,11 @@ body.is-teaching-mode .scramble-bar {
   scrollbar-width: thin;
 }
 
-/* 首次一次性拖曳提示 */
+/* 首次一次性拖曳提示（置於左下狀態膠囊上方，避免 1280px 桌面重疊） */
 .drag-hint {
   position: fixed;
   left: 50%;
-  bottom: 104px;
+  bottom: 150px;
   transform: translateX(-50%);
   z-index: 9;
   display: inline-flex;
@@ -916,17 +928,18 @@ body.is-teaching-mode .scramble-bar {
   color: var(--accent-hover);
 }
 
-/* 左側工具停靠直欄（2D 展開圖 + 18 方向操控盤；自由遊玩靠左、教學模式自動切到右側避開公式面板） */
+/* 左側工具停靠直欄（2D 展開圖 + 18 方向操控盤；底部止於左下狀態膠囊上方並內部捲動，不重疊） */
 .left-dock {
   position: fixed;
   top: 76px;
   left: 20px;
-  bottom: 148px;
+  bottom: 152px;
   z-index: 11;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
+  padding-bottom: 4px;
   pointer-events: none;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -935,6 +948,7 @@ body.is-teaching-mode .scramble-bar {
 
 .left-dock > * {
   pointer-events: auto;
+  flex-shrink: 0;
 }
 
 body.is-teaching-mode .left-dock {
@@ -955,6 +969,7 @@ body.is-teaching-mode .left-dock {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  padding-bottom: 4px;
   pointer-events: none;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -963,6 +978,7 @@ body.is-teaching-mode .left-dock {
 
 .right-dock > * {
   pointer-events: auto;
+  flex-shrink: 0;
 }
 
 .net-card {
@@ -2441,6 +2457,56 @@ body.is-teaching-mode .coach-panel {
   }
 }
 
+@media (max-width: 1380px) {
+  .top-bar {
+    left: 14px;
+    right: 14px;
+    gap: 10px;
+    padding: 8px 14px;
+  }
+
+  .top-left,
+  .top-center {
+    gap: 6px;
+  }
+
+  .top-actions {
+    gap: 5px;
+  }
+
+  .top-actions .btn-ghost,
+  .top-actions .btn-accent {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .timer-value {
+    font-size: 20px;
+    min-width: 96px;
+  }
+}
+
+@media (max-width: 1140px) {
+  .top-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .top-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .scramble-bar {
+    top: 118px;
+  }
+
+  .left-dock,
+  .right-dock {
+    top: 118px;
+  }
+}
+
 @media (max-width: 900px) {
   .top-bar {
     flex-wrap: wrap;
@@ -2457,32 +2523,188 @@ body.is-teaching-mode .coach-panel {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .top-bar {
-    top: 10px;
-    left: 10px;
-    right: 10px;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    padding: 7px 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+    z-index: 20;
   }
 
   .brand-title {
     display: none;
   }
 
-  .gizmo-card {
-    right: 12px;
-    bottom: 12px;
-    padding: 8px 8px 6px;
+  .brand-dot {
+    width: 8px;
+    height: 8px;
   }
 
-  .gizmo-canvas-host,
+  .size-btn {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+
+  .metric-label {
+    font-size: 9px;
+  }
+
+  .timer-value {
+    font-size: 16px;
+    min-width: 74px;
+  }
+
+  .moves-value {
+    font-size: 15px;
+    min-width: 24px;
+  }
+
+  .metric-divider {
+    height: 22px;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .top-actions {
+    gap: 5px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .top-actions .btn-ghost,
+  .top-actions .btn-accent {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+
+  /* 手機預設收折次要工具，點「選單 ▾」展開為整齊按鈕列 */
+  .top-bar:not(.is-mobile-menu-open) .top-actions > button:not(#btn-scramble):not(#btn-mobile-menu) {
+    display: none;
+  }
+
+  .top-bar.is-mobile-menu-open .top-actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .scramble-bar {
+    top: 68px;
+    max-width: calc(100vw - 16px);
+    padding: 4px 10px;
+    gap: 6px;
+  }
+
+  .left-dock,
+  .right-dock {
+    top: 98px;
+    left: 8px;
+    right: 8px;
+    bottom: 162px;
+    align-items: stretch;
+  }
+
+  .coach-panel,
+  .direction-pad,
+  .net-card {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .formula-panel {
+    top: 98px;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    z-index: 22;
+  }
+
+  .control-status-pill {
+    left: 8px;
+    right: 8px;
+    bottom: 108px;
+    max-width: calc(100vw - 16px);
+    padding: 4px 8px;
+    gap: 5px;
+    border-radius: 12px;
+    z-index: 14;
+  }
+
+  .control-status-pill .chip-btn,
+  .control-status-pill .facing-badge,
+  .control-status-pill .depth-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+
+  .drag-hint {
+    bottom: 164px;
+    max-width: calc(100vw - 16px);
+    font-size: 11.5px;
+    padding: 6px 12px;
+    text-align: center;
+  }
+
+  .gizmo-card {
+    right: 8px;
+    bottom: 8px;
+    padding: 5px 6px;
+    gap: 3px;
+  }
+
+  .gizmo-canvas-host {
+    width: 60px;
+    height: 60px;
+    overflow: hidden;
+  }
+
   .gizmo-canvas-host canvas {
-    width: 88px;
-    height: 88px;
+    width: 60px !important;
+    height: 60px !important;
+  }
+
+  .gizmo-caption {
+    display: none;
+  }
+
+  .quick-view-bar {
+    gap: 3px;
+  }
+
+  .qv-btn {
+    font-size: 10px;
+    padding: 2px 4px;
   }
 
   .history-bar {
-    left: 10px;
-    bottom: 12px;
-    right: 124px;
+    left: 8px;
+    bottom: 8px;
+    right: 164px;
+    max-width: none;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .history-meta {
+    font-size: 11px;
+    gap: 6px;
+  }
+
+  .history-empty {
+    font-size: 11px;
+  }
+
+  .history-token {
+    font-size: 11.5px;
+    padding: 2px 6px;
   }
 }

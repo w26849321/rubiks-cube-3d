@@ -193,4 +193,55 @@ describe('KeyboardMapper 雙模式與層深度解析', () => {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
     }
   });
+
+  it('Esc（含僅帶 key 的事件）與記號模式 P 鍵皆能正確觸發暫停／關閉回呼', () => {
+    const onEscape = vi.fn();
+    const onPause = vi.fn();
+
+    let keydownHandler: ((e: KeyboardEvent) => void) | null = null;
+    const origWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        addEventListener: (ev: string, fn: (e: KeyboardEvent) => void) => {
+          if (ev === 'keydown') keydownHandler = fn;
+        },
+        removeEventListener: vi.fn(),
+      },
+    });
+
+    try {
+      const mapper = new KeyboardMapper({
+        getSize: () => 3,
+        onMove: vi.fn(),
+        onEscape,
+        onPause,
+        initialMode: 'notation',
+      });
+      mapper.attach();
+
+      const fire = (code: string, key = '') => {
+        keydownHandler?.({
+          code,
+          key,
+          shiftKey: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          repeat: false,
+          target: null,
+          preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent);
+      };
+
+      fire('Escape', 'Escape');
+      fire('', 'Escape');
+      fire('KeyP', 'p');
+
+      expect(onEscape).toHaveBeenCalledTimes(2);
+      expect(onPause).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    }
+  });
 });

@@ -80,8 +80,9 @@ export class SceneManager {
     this.renderer.toneMappingExposure = 1.06;
     container.appendChild(this.renderer.domElement);
 
-    // 預設三面視角：+X (R 紅)、+Y (U 白)、+Z (F 綠) 同時清晰可見
+    // 預設三面視角：+X (R 紅)、+Y (U 白)、+Z (F 綠) 同時清晰可見（窄螢幕自動加大垂直 FOV 避免左右裁切）
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    this.updateResponsiveFov(width, height);
     this.camera.position.set(4.9, 4.0, 5.4);
     this.camera.lookAt(0, 0, 0);
 
@@ -246,11 +247,25 @@ export class SceneManager {
     event.preventDefault();
   };
 
+  /** 依畫面長寬比自動微調垂直 FOV：橫向維持 40°，直向手機螢幕（aspect < 1）自動拉遠視野避免左右邊緣裁切 */
+  private updateResponsiveFov(width: number, height: number): void {
+    const aspect = width / Math.max(height, 1);
+    const baseFov = 40;
+    if (aspect < 1) {
+      const halfRad = THREE.MathUtils.degToRad(baseFov / 2);
+      const portraitFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfRad) / Math.max(aspect, 0.45)));
+      this.camera.fov = THREE.MathUtils.clamp(portraitFov, baseFov, 64);
+    } else {
+      this.camera.fov = baseFov;
+    }
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
   private readonly handleResize = (): void => {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.updateResponsiveFov(width, height);
     this.renderer.setSize(width, height);
   };
 

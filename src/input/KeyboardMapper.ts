@@ -295,8 +295,8 @@ export class KeyboardMapper {
 
     const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
 
-    // 1. Escape：關閉彈窗或暫停／繼續計時
-    if (event.code === 'Escape' && !hasCtrlOrMeta && !event.altKey) {
+    // 1. Escape：關閉彈窗或暫停／繼續計時（同時相容僅帶 event.key 的瀏覽器／虛擬鍵盤事件）
+    if ((event.code === 'Escape' || event.key === 'Escape') && !hasCtrlOrMeta && !event.altKey) {
       if (this.onEscape) {
         event.preventDefault();
         this.onEscape();
@@ -401,7 +401,13 @@ export class KeyboardMapper {
       }
     }
 
-    // 5. 數字鍵 1 / 2 / 3 選擇層深度（僅於記號模式生效，避免攔截自訂鍵位的 Numpad1/2/3 或 Digit1/2/3！）
+    // 5. 記號／競速模式亦支援 P 鍵暫停計時，且數字鍵 1/2/3 僅於記號模式切換層深度
+    if (this.mode !== 'custom' && !event.altKey && !event.shiftKey && event.code === 'KeyP') {
+      event.preventDefault();
+      this.onPause?.();
+      return;
+    }
+
     if (this.mode === 'notation' && !event.altKey && !event.shiftKey) {
       const digitDepth =
         event.code === 'Digit1' || event.code === 'Numpad1'

@@ -4,21 +4,24 @@ import {
   getContrastForeground,
   type FaceColorMap,
 } from '../core/AppearanceConfig';
-import type { FaceColor } from '../core/types';
+import { getFaceCenterColor } from '../core/CubeCoach';
+import type { CubeState } from '../core/CubeState';
+import type { Face, FaceColor } from '../core/types';
 
 interface GizmoFaceSpec {
+  face: Face;
   colorKey: FaceColor;
   label: string;
 }
 
 /** Three.js BoxGeometry 材質順序：+X(R), -X(L), +Y(U), -Y(D), +Z(F), -Z(B) */
 const BOX_FACE_SPECS: GizmoFaceSpec[] = [
-  { colorKey: 'red', label: 'R' },
-  { colorKey: 'orange', label: 'L' },
-  { colorKey: 'white', label: 'U' },
-  { colorKey: 'yellow', label: 'D' },
-  { colorKey: 'green', label: 'F' },
-  { colorKey: 'blue', label: 'B' },
+  { face: 'R', colorKey: 'red', label: 'R' },
+  { face: 'L', colorKey: 'orange', label: 'L' },
+  { face: 'U', colorKey: 'white', label: 'U' },
+  { face: 'D', colorKey: 'yellow', label: 'D' },
+  { face: 'F', colorKey: 'green', label: 'F' },
+  { face: 'B', colorKey: 'blue', label: 'B' },
 ];
 
 /** 產生單面帶圓角框與方向字母的 Canvas 貼圖（自動依自訂色票計算高對比字色） */
@@ -69,6 +72,8 @@ export class OrientationGizmo {
   private readonly geometry: THREE.BoxGeometry;
   private readonly materials: THREE.MeshBasicMaterial[];
   private readonly textures: THREE.CanvasTexture[];
+  private faceColors: FaceColorMap = { ...DEFAULT_FACE_COLORS };
+  private lastCenterKey = '';
 
   constructor(container: HTMLElement) {
     const pixelSize = 108;
@@ -93,10 +98,35 @@ export class OrientationGizmo {
     this.scene.add(this.cubeMesh);
   }
 
-  /** 同步自訂六面配色至右下角方位指示器 */
-  public setFaceColors(faceColors: FaceColorMap): void {
+  /** 同步自訂六面配色至右下角方位指示器（若提供目前 CubeState 亦同步實際中心色） */
+  public setFaceColors(faceColors: FaceColorMap, state?: CubeState): void {
+    this.faceColors = { ...faceColors };
+    this.lastCenterKey = '';
+    this.redrawFaces(state);
+  }
+
+  /** 依目前 CubeState 各面中心色即時更新方位指示小方塊（執行 x/y/z 整顆翻面後完全同步） */
+  public syncFromState(state: CubeState): void {
+    const resolved = BOX_FACE_SPECS.map(
+      (spec) => getFaceCenterColor(state, spec.face) ?? spec.colorKey,
+    );
+    const key = resolved.join(',');
+    if (key === this.lastCenterKey) return;
+    this.lastCenterKey = key;
+    this.applyResolvedColors(resolved);
+  }
+
+  private redrawFaces(state?: CubeState): void {
+    const resolved = BOX_FACE_SPECS.map((spec) =>
+      state ? (getFaceCenterColor(state, spec.face) ?? spec.colorKey) : spec.colorKey,
+    );
+    this.lastCenterKey = resolved.join(',');
+    this.applyResolvedColors(resolved);
+  }
+
+  private applyResolvedColors(resolvedColors: readonly FaceColor[]): void {
     BOX_FACE_SPECS.forEach((spec, idx) => {
-      const nextTex = createFaceTexture(spec.label, faceColors[spec.colorKey]);
+      const nextTex = createFaceTexture(spec.label, this.faceColors[resolvedColors[idx]]);
       this.textures[idx].dispose();
       this.textures[idx] = nextTex;
       this.materials[idx].map = nextTex;

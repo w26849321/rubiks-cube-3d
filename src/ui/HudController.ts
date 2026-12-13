@@ -337,6 +337,29 @@ export class HudController {
     blurOnClick(this.kbModeBtn, () => callbacks.onToggleKeyboardMode());
     blurOnClick(this.camRelBtn, () => callbacks.onToggleCameraRelative());
 
+    // 窄螢幕（手機版）折疊工具選單開關
+    const mobileMenuBtn = document.getElementById('btn-mobile-menu') as HTMLButtonElement | null;
+    const topBarEl = document.querySelector<HTMLElement>('.top-bar');
+    const topActionsEl = document.getElementById('top-actions-bar');
+    if (mobileMenuBtn && topBarEl) {
+      const setMobileMenuOpen = (open: boolean): void => {
+        topBarEl.classList.toggle('is-mobile-menu-open', open);
+        mobileMenuBtn.setAttribute('aria-expanded', String(open));
+        mobileMenuBtn.textContent = open ? '收合 ▴' : '選單 ▾';
+      };
+      blurOnClick(mobileMenuBtn, () => {
+        setMobileMenuOpen(!topBarEl.classList.contains('is-mobile-menu-open'));
+      });
+      if (topActionsEl) {
+        topActionsEl.addEventListener('click', (e) => {
+          const btn = (e.target as HTMLElement | null)?.closest('button');
+          if (btn && btn !== mobileMenuBtn && topBarEl.classList.contains('is-mobile-menu-open')) {
+            setMobileMenuOpen(false);
+          }
+        });
+      }
+    }
+
     // 首屏三入口
     blurOnClick(this.welcomePlayBtn, () => {
       this.closeWelcome();
@@ -734,7 +757,9 @@ export class HudController {
   public syncSession(snapshot: GameSnapshot): void {
     this.timerEl.textContent = formatElapsedMs(snapshot.elapsedMs);
     this.timerEl.dataset.phase = snapshot.phase;
-    this.moveCountEl.textContent = `${snapshot.moves}`;
+    this.moveCountEl.textContent = snapshot.phase === 'IDLE' ? '—' : `${snapshot.moves}`;
+    this.moveCountEl.title =
+      snapshot.phase === 'IDLE' ? '按「打亂」開局後開始計算 HTM 步數' : '';
 
     // 尺寸切換按鈕高亮
     for (const btn of this.sizeButtons) {

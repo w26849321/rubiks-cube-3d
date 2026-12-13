@@ -327,6 +327,7 @@ function bootstrap(): void {
       onMoveSettled: (command, currentState, flushing) => {
         if (!flushing) {
           rubiksMesh.syncFromState(currentState);
+          gizmo.syncFromState(currentState);
           netView.render(currentState);
           syncFacingBadge(true);
         }
@@ -369,6 +370,7 @@ function bootstrap(): void {
       },
       onQueueDrained: (currentState) => {
         rubiksMesh.syncFromState(currentState);
+        gizmo.syncFromState(currentState);
         netView.render(currentState);
         syncFacingBadge(true);
         if (gameSession.getPhase() === 'SCRAMBLING') {
@@ -392,7 +394,9 @@ function bootstrap(): void {
       },
       onMoveSettled: (_command, currentState) => {
         rubiksMesh.syncFromState(currentState);
+        gizmo.syncFromState(currentState);
         netView.render(currentState);
+        syncFacingBadge(true);
         updateTeachingHighlights();
         formulaPanel.render();
 
@@ -433,7 +437,9 @@ function bootstrap(): void {
       rubiksMesh.finishActiveAnimationImmediately();
       rubiksMesh.syncFromState(state);
     }
+    gizmo.syncFromState(state);
     netView.render(state);
+    if (hud) syncFacingBadge(true);
   };
 
   // ==================== 教學模式控制邏輯 ====================
@@ -645,7 +651,9 @@ function bootstrap(): void {
     freeCubeState.reset();
     rubiksMesh.finishActiveAnimationImmediately();
     rubiksMesh.syncFromState(freeCubeState);
+    gizmo.syncFromState(freeCubeState);
     netView.render(freeCubeState);
+    syncFacingBadge(true);
 
     gameSession.reset(freeCubeState.size);
     coachGuide.syncFromScratch(freeCubeState);
@@ -665,6 +673,8 @@ function bootstrap(): void {
     freeCubeState.reset();
     rubiksMesh.finishActiveAnimationImmediately();
     rubiksMesh.syncFromState(freeCubeState);
+    gizmo.syncFromState(freeCubeState);
+    syncFacingBadge(true);
 
     const { commands, notation } = generateScramble(freeCubeState.size);
     moveHistory.pushScrambleMoves(commands);
@@ -954,7 +964,7 @@ function bootstrap(): void {
       next.faceImages,
       next.stickerImageMode,
     );
-    gizmo.setFaceColors(next.faceColors);
+    gizmo.setFaceColors(next.faceColors, activeCubeState);
     netView.setFaceColors(next.faceColors, activeCubeState);
     applyBackgroundAppearance(next);
     syncFacingBadge(true);

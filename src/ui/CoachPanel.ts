@@ -50,10 +50,13 @@ export function saveCoachStyle(style: CoachStyle): void {
   }
 }
 
-/** 讀取即時公式提醒面板顯示偏好（預設開啟，方便玩家隨時對照當前階段公式） */
+/** 讀取即時公式提醒面板顯示偏好（桌面預設開啟；窄螢幕手機預設收合以免遮擋方塊） */
 export function loadSavedCoachVisible(): boolean {
   try {
-    return window.localStorage.getItem(COACH_VISIBLE_STORAGE_KEY) !== '0';
+    const saved = window.localStorage.getItem(COACH_VISIBLE_STORAGE_KEY);
+    if (saved === '0') return false;
+    if (saved === '1') return true;
+    return window.innerWidth > 768;
   } catch {
     return true;
   }
