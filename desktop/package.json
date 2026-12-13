@@ -1,0 +1,58 @@
+{
+  "name": "rubiks-cube-3d-desktop",
+  "version": "1.7.0",
+  "private": true,
+  "description": "3D 魔術方塊 Windows 桌面版（支援 3x3 / 4x4 / 5x5、滑鼠拖曳、鍵盤、PS5 手把與即時公式提醒）",
+  "author": "w26849321",
+  "main": "main.cjs",
+  "scripts": {
+    "sync-web": "node scripts/sync-web.mjs",
+    "dev": "node scripts/sync-web.mjs && electron . --dev",
+    "build:win": "node scripts/sync-web.mjs && electron-builder --win",
+    "build:portable": "node scripts/sync-web.mjs && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "io.github.w26849321.rubikscube3d",
+    "productName": "3D魔術方塊",
+    "directories": {
+      "output": "../release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "web-dist/**/*",
+      "build/icon.png",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "RubiksCube3D-${version}-win-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "3D魔術方塊",
+      "artifactName": "RubiksCube3D-${version}-win-setup.exe"
+    }
+  }
+}

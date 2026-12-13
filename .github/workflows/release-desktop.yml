@@ -1,0 +1,78 @@
+name: Build & Release Windows Desktop App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '發佈到 GitHub Releases 的版本標籤（例如 v1.7.0；留空僅產出下載檔不建立 Release）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Install Electron desktop dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Package Windows Portable & Setup EXE
+        working-directory: desktop
+        run: npm run build:win -- -c.win.signAndEditExecutable=true
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubiks-cube-3d-windows-exe
+          path: release/*.exe
+
+      - name: Resolve Release Tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "tag") {
+            echo "name=${{ github.ref_name }}" >> $env:GITHUB_OUTPUT
+          } elseif ("${{ inputs.release_tag }}" -ne "") {
+            echo "name=${{ inputs.release_tag }}" >> $env:GITHUB_OUTPUT
+          } else {
+            echo "name=" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish GitHub Release
+        if: steps.tag.outputs.name != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: 3D 魔術方塊 ${{ steps.tag.outputs.name }} (Windows 桌面版)
+          body: |
+            ## 下載說明（Windows 64-bit）
+            - **`RubiksCube3D-*-win-portable.exe`（推薦）**：免安裝版，下載後直接雙擊即可遊玩。
+            - **`RubiksCube3D-*-win-setup.exe`**：標準安裝精靈，可建立桌面捷徑與開始功能表。
+
+            > 首次執行若出現 Windows SmartScreen 藍色提示視窗（因個人專題未購買商業憑證），點選「其他資訊 → 仍要執行」即可正常開啟。
+          files: |
+            release/*.exe

@@ -69,6 +69,7 @@ import {
   saveKeyboardMode,
 } from './ui/HudController';
 import { NetView, loadSavedNetVisible, saveNetVisible } from './ui/NetView';
+import { initPwaSupport } from './ui/pwaInstall';
 import {
   SettingsModal,
   loadCameraRelativeKeyboard,
@@ -1320,6 +1321,10 @@ function bootstrap(): void {
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
   renderCoachView();
+  initPwaSupport(
+    document.getElementById('btn-install-pwa') as HTMLButtonElement | null,
+    (msg) => hud.showToast(msg),
+  );
 
   // 7. 主渲染迴圈
   sceneManager.onFrame((now) => {
