@@ -376,6 +376,36 @@ export function validateFormula(formula: Formula): FormulaValidationResult {
       }
       break;
 
+    case 'BIG_CUBE_CENTER': {
+      // 大階最後兩中心交換：D/B/R/L 四面中心必須維持純色不動，且 U/F 中心確實發生交換
+      const targetNormals: Record<'U' | 'D' | 'F' | 'B' | 'R' | 'L', Vec3Int> = {
+        U: [0, 1, 0],
+        D: [0, -1, 0],
+        F: [0, 0, 1],
+        B: [0, 0, -1],
+        R: [1, 0, 0],
+        L: [-1, 0, 0],
+      };
+      const getCenterColorSet = (face: 'U' | 'D' | 'F' | 'B' | 'R' | 'L'): Set<string> =>
+        new Set(
+          afterCubies
+            .filter((c) => c.stickers.length === 1)
+            .filter((c) =>
+              vecEquals(multiplyMatrixVec(c.rotation, c.stickers[0].localNormal), targetNormals[face]),
+            )
+            .map((c) => c.stickers[0].color),
+        );
+      for (const safeFace of ['D', 'B', 'R', 'L'] as const) {
+        if (getCenterColorSet(safeFace).size !== 1) {
+          errors.push(`最後兩中心交換公式破壞了已完成的 ${safeFace} 面中心`);
+        }
+      }
+      if (getCenterColorSet('U').size === 1 && getCenterColorSet('F').size === 1) {
+        errors.push('最後兩中心交換公式未交換任何 U/F 中心塊');
+      }
+      break;
+    }
+
     case 'BIG_CUBE_EDGE':
       // 大階併邊翻轉：檢查六面中心塊純色皆未受破壞
       for (const face of ['U', 'D', 'F', 'B', 'R', 'L'] as const) {

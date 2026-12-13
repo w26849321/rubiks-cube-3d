@@ -1,4 +1,5 @@
 import type { CoachGuideSnapshot } from '../core/CoachGuideTracker';
+import type { CoachStyle } from '../core/CubeCoach';
 import type { CubeState } from '../core/CubeState';
 import type { Formula } from '../core/formulas';
 import {
@@ -26,8 +27,28 @@ import { appendControlLabelWithIcons } from './gamepadIcons';
 
 const COACH_VISIBLE_STORAGE_KEY = 'rubiks_cube_coach_visible_v1';
 const COACH_CONTROL_PREF_KEY = 'rubiks_cube_coach_control_pref_v1';
+const COACH_STYLE_STORAGE_KEY = 'rubiks_cube_coach_style_v1';
 
 export type ControlHintPreference = 'auto' | 'gamepad' | 'keyboard';
+
+/** 讀取引導流派偏好（預設中階 4LLL，可切換初階 LBL 或高階 CFOP） */
+export function loadSavedCoachStyle(): CoachStyle {
+  try {
+    const raw = window.localStorage.getItem(COACH_STYLE_STORAGE_KEY);
+    if (raw === 'beginner' || raw === 'intermediate' || raw === 'advanced') return raw;
+  } catch {
+    // 忽略
+  }
+  return 'intermediate';
+}
+
+export function saveCoachStyle(style: CoachStyle): void {
+  try {
+    window.localStorage.setItem(COACH_STYLE_STORAGE_KEY, style);
+  } catch {
+    // 忽略
+  }
+}
 
 /** 讀取即時公式提醒面板顯示偏好（預設開啟，方便玩家隨時對照當前階段公式） */
 export function loadSavedCoachVisible(): boolean {
@@ -76,6 +97,8 @@ export interface ControlHintContext {
 }
 
 export interface CoachPanelCallbacks {
+  getCoachStyle: () => CoachStyle;
+  onCoachStyleChange: (style: CoachStyle) => void;
   getNotationDisplayMode: () => NotationDisplayMode;
   getNumericNotationMap: () => NumericNotationMap;
   getCameraRelativeContext: () => { enabled: boolean; basis: CameraCubeBasis };
@@ -507,10 +530,38 @@ export class CoachPanel {
       this.root.appendChild(list);
     }
 
-    // 底部快切 1：記號格式（英文 / 中文 / 數字）
+    // 底部快切 0：引導流派（初階 LBL / 中階 4LLL / 高階 CFOP 含 F2L+21PLL）
     const footer = document.createElement('div');
     footer.className = 'coach-footer';
 
+    const styleRow = document.createElement('div');
+    styleRow.className = 'coach-notation-bar';
+    const styleLabel = document.createElement('span');
+    styleLabel.className = 'coach-notation-label';
+    styleLabel.textContent = '流派';
+    styleRow.appendChild(styleLabel);
+
+    const activeStyle = this.callbacks.getCoachStyle();
+    const styleOpts: ReadonlyArray<{ id: CoachStyle; label: string; title: string }> = [
+      { id: 'beginner', label: '初階', title: '極簡 LBL：頂層只用極少公式（拐角＋小魚＋Aa＋Ua）' },
+      { id: 'intermediate', label: '中階', title: '4LLL 兩段頂層（7 OCLL + 2-look PLL）' },
+      { id: 'advanced', label: '高階', title: 'CFOP 競速：自動偵測 F2L＋1-look OLL＋完整 21 條 PLL' },
+    ];
+    for (const s of styleOpts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        s.id === activeStyle ? 'coach-mode-btn is-active' : 'coach-mode-btn';
+      btn.textContent = s.label;
+      btn.title = s.title;
+      btn.addEventListener('click', () => {
+        btn.blur();
+        this.callbacks.onCoachStyleChange(s.id);
+      });
+      styleRow.appendChild(btn);
+    }
+
+    // 底部快切 1：記號格式（英文 / 中文 / 數字）
     const notationRow = document.createElement('div');
     notationRow.className = 'coach-notation-bar';
     const label = document.createElement('span');
@@ -564,7 +615,7 @@ export class CoachPanel {
       ctrlRow.appendChild(btn);
     }
 
-    footer.append(notationRow, ctrlRow);
+    footer.append(styleRow, notationRow, ctrlRow);
     this.root.appendChild(footer);
   }
 }

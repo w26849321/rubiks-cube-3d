@@ -148,27 +148,62 @@ describe('CubeCoach 層先法即時攻略小幫手', () => {
     }
   }, 15000);
 
-  it('全流程端到端驗證：15 局隨機 20 步打亂從頭到尾照 nextMoves 執行，100% 全部還原至 SOLVED', () => {
-    for (let trial = 0; trial < 15; trial++) {
-      const cube = new CubeState(3);
-      const { commands } = generateScramble(3);
-      cube.applyMoves(commands);
+  it('全流程端到端驗證：初階／中階／高階三流派皆可將隨機 20 步打亂 100% 還原至 SOLVED', () => {
+    // 1. 高階 CFOP 應直接以 1-look PLL 一步解開 Jb-perm
+    const jbCube = setupFormulaState('l3-pll-jb');
+    const advJb = analyzeCubeProgress(jbCube, 'advanced');
+    expect(advJb.activeFormulaName).toContain('Jb');
+    jbCube.applyMoves(parseNotation(advJb.nextMoves!, 3));
+    expect(jbCube.isSolved()).toBe(true);
 
-      let rounds = 0;
-      while (!cube.isSolved() && rounds < 45) {
-        const advice = analyzeCubeProgress(cube);
-        expect(advice.nextMoves, `第 ${trial + 1} 局於 ${advice.stageId} 缺少 nextMoves`).toBeTruthy();
-        cube.applyMoves(parseNotation(advice.nextMoves!, 3));
-        rounds++;
+    // 2. 三種流派各跑 8 局隨機 20 步打亂，全部從 0% 一路解到 100% SOLVED
+    for (const style of ['beginner', 'intermediate', 'advanced'] as const) {
+      for (let trial = 0; trial < 8; trial++) {
+        const cube = new CubeState(3);
+        const { commands } = generateScramble(3);
+        cube.applyMoves(commands);
+
+        let rounds = 0;
+        while (!cube.isSolved() && rounds < 55) {
+          const advice = analyzeCubeProgress(cube, style);
+          expect(advice.nextMoves, `[${style}] 第 ${trial + 1} 局於 ${advice.stageId} 缺少 nextMoves`).toBeTruthy();
+          cube.applyMoves(parseNotation(advice.nextMoves!, 3));
+          rounds++;
+        }
+        expect(cube.isSolved(), `[${style}] 第 ${trial + 1} 局於 ${rounds} 輪後仍未還原`).toBe(true);
       }
-      expect(cube.isSolved(), `第 ${trial + 1} 局於 ${rounds} 輪後仍未還原`).toBe(true);
     }
-  }, 15000);
+  }, 20000);
 
-  it('4×4 降階法：中心與併邊皆完成後精準進入 BIG_3X3 並提示 Parity 公式', () => {
-    const parityCube = setupFormulaState('l4-4x4-pll-parity');
-    const advice = analyzeCubeProgress(parityCube);
-    expect(advice.stageId).toBe('BIG_3X3');
-    expect(advice.recommendedFormulas.map((f) => f.id)).toContain('l4-4x4-pll-parity');
-  });
+  it('4×4 與 5×5 降階收尾全程亮燈帶解：自動偵測 OLL/PLL Parity 並一路解至 100% SOLVED', () => {
+    // 1. 4×4 PLL Parity 直接偵測並 100% 還原
+    const parity4Pll = setupFormulaState('l4-4x4-pll-parity');
+    const pllAdvice = analyzeCubeProgress(parity4Pll);
+    expect(pllAdvice.stageId).toBe('BIG_PARITY');
+    expect(pllAdvice.nextMoves).toBeTruthy();
+    parity4Pll.applyMoves(parseNotation(pllAdvice.nextMoves!, 4));
+    expect(parity4Pll.isSolved()).toBe(true);
+
+    // 2. 4×4 複合實戰：外層打亂＋同時混入 OLL Parity 與 PLL Parity → 全程照 nextMoves 解到 100%！
+    const combo4 = new CubeState(4);
+    const ollP = getFormulaById('l4-4x4-oll-parity')!.moves;
+    const pllP = getFormulaById('l4-4x4-pll-parity')!.moves;
+    combo4.applyMoves(parseNotation(`${ollP} U ${pllP} R U' F2 L D' B R' U2 F`, 4));
+    let guard4 = 0;
+    while (!combo4.isSolved() && guard4 < 50) {
+      const adv = analyzeCubeProgress(combo4, 'intermediate');
+      expect(adv.nextMoves, `4×4 於 ${adv.stageId} 缺少 nextMoves`).toBeTruthy();
+      combo4.applyMoves(parseNotation(adv.nextMoves!, 4));
+      guard4++;
+    }
+    expect(combo4.isSolved()).toBe(true);
+
+    // 3. 5×5 OLL Parity（降階 2→3）＋外層打亂 → 自動修好 5×5 Parity 並一路解到 100%！
+    const combo5 = setupFormulaState('l4-5x5-oll-parity');
+    const p5Adv = analyzeCubeProgress(combo5, 'intermediate');
+    expect(p5Adv.stageId).toBe('BIG_PARITY');
+    expect(p5Adv.nextMoves).toBeTruthy();
+    combo5.applyMoves(parseNotation(p5Adv.nextMoves!, 5));
+    expect(combo5.isSolved()).toBe(true);
+  }, 20000);
 });

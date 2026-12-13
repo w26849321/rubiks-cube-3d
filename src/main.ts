@@ -40,7 +40,9 @@ import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
 import { CelebrationEffect, prefersReducedMotion } from './ui/CelebrationEffect';
 import {
   CoachPanel,
+  loadSavedCoachStyle,
   loadSavedCoachVisible,
+  saveCoachStyle,
   saveCoachVisible,
 } from './ui/CoachPanel';
 import {
@@ -176,6 +178,7 @@ function bootstrap(): void {
   const gameSession = new GameSession(3);
   const moveHistory = new MoveHistory();
   const coachGuide = new CoachGuideTracker();
+  coachGuide.setStyle(loadSavedCoachStyle());
   const pendingFreeMoveKinds: Array<'player' | 'undo'> = [];
   const celebrationEffect = new CelebrationEffect(celebrationCanvas);
   const netView = new NetView(netCardRoot, netSvgHost);
@@ -860,6 +863,12 @@ function bootstrap(): void {
   };
 
   coachPanel = new CoachPanel(coachPanelRoot, {
+    getCoachStyle: () => coachGuide.getStyle(),
+    onCoachStyleChange: (style) => {
+      saveCoachStyle(style);
+      coachGuide.setStyle(style, freeCubeState);
+      renderCoachView();
+    },
     getNotationDisplayMode: () => notationDisplayMode,
     getNumericNotationMap: () => numericNotationMap,
     getCameraRelativeContext: () => ({

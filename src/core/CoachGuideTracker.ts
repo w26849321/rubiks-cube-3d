@@ -1,4 +1,4 @@
-import { analyzeCubeProgress, type CoachAdvice } from './CubeCoach';
+import { analyzeCubeProgress, type CoachAdvice, type CoachStyle } from './CubeCoach';
 import type { CubeState } from './CubeState';
 import { invertMove, parseNotation } from './notation';
 import type { CubeSize, Direction, MoveCommand } from './types';
@@ -43,16 +43,29 @@ function sameMove(a: MoveCommand, b: MoveCommand): boolean {
  */
 export class CoachGuideTracker {
   private size: CubeSize = 3;
+  private style: CoachStyle = 'intermediate';
   private advice: CoachAdvice | null = null;
   private steps: MoveCommand[] = [];
   private stepIndex = 0;
   private halfTurnDirection: Direction | null = null;
   private mistake: GuideMistake | null = null;
 
-  /** 重新分析盤面並鎖定全新一組引導步驟（開局、打亂、重設、換尺寸、或按「重新偵測」時呼叫） */
+  public getStyle(): CoachStyle {
+    return this.style;
+  }
+
+  public setStyle(style: CoachStyle, state?: CubeState): CoachGuideSnapshot | null {
+    this.style = style;
+    if (state) {
+      return this.syncFromScratch(state);
+    }
+    return null;
+  }
+
+  /** 重新分析盤面並鎖定全新一組引導步驟（開局、打亂、重設、換尺寸、切換流派或按「重新偵測」時呼叫） */
   public syncFromScratch(state: CubeState): CoachGuideSnapshot {
     this.size = state.size;
-    this.advice = analyzeCubeProgress(state);
+    this.advice = analyzeCubeProgress(state, this.style);
     this.steps = this.advice.nextMoves
       ? parseNotation(this.advice.nextMoves, state.size)
       : [];

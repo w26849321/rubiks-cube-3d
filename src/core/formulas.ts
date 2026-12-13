@@ -25,6 +25,7 @@ export type FormulaEffectType =
   | 'PLL_ANY'
   | 'PARITY_PLL'
   | 'PARITY_OLL'
+  | 'BIG_CUBE_CENTER'
   | 'BIG_CUBE_EDGE';
 
 /** 公式資料結構（SPEC §7，禁止寫死在 UI 程式碼中） */
@@ -45,8 +46,8 @@ export interface Formula {
  * - L1 初階（層先法 LBL，8 條）
  * - L2 中階（4LLL 兩段 OLL+PLL，16 條）
  * - L3 高階（CFOP 精選 F2L 6 條＋高頻 OLL 8 條＋完整 21 條 PLL 全集 = 35 條）
- * - L4 超高階（4×4 / 5×5 併邊與 OLL/PLL Parity = 5 條）
- * 合計 64 條。
+ * - L4 超高階（4×4 / 5×5 中心、併邊與 OLL/PLL Parity = 9 條）
+ * 合計 68 條。
  */
 export const FORMULAS: readonly Formula[] = [
   // ==================== L1 初階：層先法 LBL（8 條） ====================
@@ -708,7 +709,18 @@ export const FORMULAS: readonly Formula[] = [
     size: 3,
   },
 
-  // ==================== L4 超高階：4×4 / 5×5 大階實戰與 Parity（5 條） ====================
+  // ==================== L4 超高階：4×4 / 5×5 大階實戰與 Parity（9 條） ====================
+  {
+    id: 'l4-4x4-center-swap',
+    name: '4×4 最後兩中心單塊交換',
+    level: 'L4',
+    category: '4×4 降階中心',
+    effectType: 'BIG_CUBE_CENTER',
+    moves: "Rw U Rw' U Rw U2 Rw'",
+    description: '組裝最後兩面中心（前與頂）時，用寬層小魚手法安全交換單顆中心塊，不破壞已組好的四面中心。',
+    recognition: '其餘四面 2×2 中心已完成，僅頂面與正面各差 1 顆中心塊互換。',
+    size: 4,
+  },
   {
     id: 'l4-4x4-edge-flip',
     name: '4×4 併邊槽位翻轉',
@@ -718,6 +730,17 @@ export const FORMULAS: readonly Formula[] = [
     moves: "R U R' F R' F' R",
     description: '4×4 降階併邊時原地翻轉右前邊組，讓兩顆同色翼塊錯開配對。',
     recognition: '右前槽（FR）兩顆翼塊顏色上下相反，需翻轉後再橫切併邊。',
+    size: 4,
+  },
+  {
+    id: 'l4-4x4-l2e-pair',
+    name: '4×4 最後兩組併邊（橫切翻轉切回）',
+    level: 'L4',
+    category: '4×4 降階併邊',
+    effectType: 'BIG_CUBE_EDGE',
+    moves: "Uw' R U R' F R' F' R Uw",
+    description: '最後兩組未配對邊塊並排在前左（FL）與前右（FR）同一水平列時，橫切→翻槽→切回一次完成兩組併邊且保留六面中心！',
+    recognition: '10 組邊已併好，最後兩組同色翼塊位於前左、前右同一高度（水平相對）。',
     size: 4,
   },
   {
@@ -743,6 +766,17 @@ export const FORMULAS: readonly Formula[] = [
     size: 4,
   },
   {
+    id: 'l4-5x5-center-swap',
+    name: '5×5 最後兩中心角塊交換',
+    level: 'L4',
+    category: '5×5 降階中心',
+    effectType: 'BIG_CUBE_CENTER',
+    moves: "Rw U Rw' U Rw U2 Rw'",
+    description: '5×5 最後兩面 3×3 中心剩最後一顆中心角塊時，寬層小魚手法安全交換且保留其他四面中心。',
+    recognition: '四面 3×3 中心已完成，僅剩頂面與正面各有一顆中心角塊需交換。',
+    size: 5,
+  },
+  {
     id: 'l4-5x5-edge-flip',
     name: '5×5 併邊槽位翻轉',
     level: 'L4',
@@ -751,6 +785,17 @@ export const FORMULAS: readonly Formula[] = [
     moves: "R U R' F R' F' R",
     description: '5×5 組三件式邊組時原地翻轉右前邊槽，方便將最後兩組邊塊配對完整。',
     recognition: '右前邊槽三件邊塊方向相反，翻轉後即可用寬層切回配對。',
+    size: 5,
+  },
+  {
+    id: 'l4-5x5-l2e-pair',
+    name: '5×5 最後兩組併邊（橫切翻轉切回）',
+    level: 'L4',
+    category: '5×5 降階併邊',
+    effectType: 'BIG_CUBE_EDGE',
+    moves: "Uw' R U R' F R' F' R Uw",
+    description: '5×5 最後兩組三件式邊組並排在前左／前右時，橫切→翻轉右槽→切回配對，完整保留六面 3×3 中心！',
+    recognition: '10 組三件邊已完成，最後兩組同色翼塊位於前左與前右同高度。',
     size: 5,
   },
   {
