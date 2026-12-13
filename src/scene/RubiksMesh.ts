@@ -61,7 +61,99 @@ function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
 
-/** 建立圓角矩形貼紙幾何體（全方塊共用，減少 draw call 與記憶體負擔） */
+/** 色盲友善標記規格：六面各自具高對比字母＋獨立幾何輔助圖騰（灰階亦 100% 可辨識） */
+const COLORBLIND_MARK_SPECS: Record<
+  FaceColor,
+  { letter: string; fg: string; pattern: 'dot' | 'ring' | 'tri' | 'bar' | 'cross' | 'diamond' }
+> = {
+  white: { letter: 'U', fg: '#111827', pattern: 'ring' },
+  yellow: { letter: 'D', fg: '#111827', pattern: 'dot' },
+  green: { letter: 'F', fg: '#ffffff', pattern: 'tri' },
+  blue: { letter: 'B', fg: '#ffffff', pattern: 'bar' },
+  red: { letter: 'R', fg: '#ffffff', pattern: 'cross' },
+  orange: { letter: 'L', fg: '#111827', pattern: 'diamond' },
+};
+
+/** 產生單色色盲友善標記貼圖（全方塊共用 6 張，零額外 draw call） */
+function createColorblindStickerTexture(color: FaceColor): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const bgHex = `#${FACE_COLOR_HEX[color].toString(16).padStart(6, '0')}`;
+    const spec = COLORBLIND_MARK_SPECS[color];
+
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, size, size);
+
+    // 細緻內框增強高對比識別
+    ctx.strokeStyle = spec.fg;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+    ctx.globalAlpha = 1;
+
+    // 居中方位字母
+    ctx.fillStyle = spec.fg;
+    ctx.font = '800 58px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(spec.letter, size / 2, size / 2 - 4);
+
+    // 下方小型幾何圖案（即使顛倒旋轉也能區分不同面）
+    ctx.fillStyle = spec.fg;
+    ctx.strokeStyle = spec.fg;
+    ctx.lineWidth = 4;
+    const cx = size / 2;
+    const cy = 99;
+    switch (spec.pattern) {
+      case 'ring':
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      case 'dot':
+        ctx.beginPath();
+        ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'tri':
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 8);
+        ctx.lineTo(cx + 9, cy + 7);
+        ctx.lineTo(cx - 9, cy + 7);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'bar':
+        ctx.fillRect(cx - 16, cy - 3, 32, 6);
+        break;
+      case 'cross':
+        ctx.fillRect(cx - 10, cy - 2.5, 20, 5);
+        ctx.fillRect(cx - 2.5, cy - 10, 5, 20);
+        break;
+      case 'diamond':
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 9);
+        ctx.lineTo(cx + 9, cy);
+        ctx.lineTo(cx, cy + 9);
+        ctx.lineTo(cx - 9, cy);
+        ctx.closePath();
+        ctx.fill();
+        break;
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** 建立圓角矩形貼紙幾何體，並將 UV 正規化至 [0, 1] 以正確對齊色盲標記貼圖 */
 function createRoundedStickerGeometry(size: number, radius: number, segments = 4): THREE.ShapeGeometry {
   const half = size / 2;
   const r = Math.min(radius, half * 0.45);
@@ -77,7 +169,14 @@ function createRoundedStickerGeometry(size: number, radius: number, segments = 4
   shape.lineTo(-half, -half + r);
   shape.quadraticCurveTo(-half, -half, -half + r, -half);
 
-  return new THREE.ShapeGeometry(shape, segments);
+  const geom = new THREE.ShapeGeometry(shape, segments);
+  const pos = geom.attributes.position;
+  const uv = geom.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) + half) / size, (pos.getY(i) + half) / size);
+  }
+  uv.needsUpdate = true;
+  return geom;
 }
 
 /**
@@ -99,6 +198,7 @@ export class RubiksMesh {
   private readonly layerHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly targetOutlineMaterial: THREE.LineBasicMaterial;
   private readonly stickerMaterials: Record<FaceColor, THREE.MeshStandardMaterial>;
+  private readonly colorblindTextures: Partial<Record<FaceColor, THREE.CanvasTexture>> = {};
   private readonly cubieMap = new Map<number, THREE.Group>();
   private readonly layerOverlayMap = new Map<number, THREE.Mesh>();
   private readonly targetOutlineMap = new Map<number, THREE.LineSegments>();
@@ -107,6 +207,7 @@ export class RubiksMesh {
   private activeAnimation: ActiveLayerAnimation | null = null;
   private interactiveDrag: InteractiveDragState | null = null;
   private pendingDragCommitTarget: number | null = null;
+  private celebrationSpin: { startTime: number; durationMs: number } | null = null;
 
   constructor(state: CubeState) {
     this.size = state.size;
@@ -376,8 +477,22 @@ export class RubiksMesh {
     };
   }
 
-  /** 每幀由 SceneManager 呼叫，更新進行中的層旋轉動畫 */
+  /** 每幀由 SceneManager 呼叫，更新進行中的層旋轉動畫與還原慶祝自轉 */
   public updateAnimation(now: number): void {
+    if (this.celebrationSpin) {
+      const t = Math.min(
+        1,
+        Math.max(0, (now - this.celebrationSpin.startTime) / this.celebrationSpin.durationMs),
+      );
+      // 平滑 ease-in-out cubic 自轉一圈 360°（純視覺群組旋轉，不動 CubeState）
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.group.rotation.y = eased * Math.PI * 2;
+      if (t >= 1) {
+        this.group.rotation.y = 0;
+        this.celebrationSpin = null;
+      }
+    }
+
     const anim = this.activeAnimation;
     if (!anim) return;
 
@@ -450,8 +565,41 @@ export class RubiksMesh {
     }
   }
 
+  /** 切換色盲友善標記模式（SPEC §12 第 5 輪：貼紙印上 U/D/F/B/R/L 字母與幾何記號） */
+  public setColorblindMode(enabled: boolean): void {
+    const colors: FaceColor[] = ['white', 'yellow', 'green', 'blue', 'red', 'orange'];
+    for (const color of colors) {
+      const mat = this.stickerMaterials[color];
+      if (enabled) {
+        let tex = this.colorblindTextures[color];
+        if (!tex) {
+          tex = createColorblindStickerTexture(color);
+          this.colorblindTextures[color] = tex;
+        }
+        mat.map = tex;
+        mat.color.setHex(0xffffff);
+      } else {
+        mat.map = null;
+        mat.color.setHex(FACE_COLOR_HEX[color]);
+      }
+      mat.needsUpdate = true;
+    }
+  }
+
+  /** 還原完成時播放柔和自轉一圈慶祝動畫（SPEC §12 第 4 輪） */
+  public playCelebrationSpin(durationMs = 1650): void {
+    this.celebrationSpin = { startTime: performance.now(), durationMs };
+  }
+
+  /** 立即停止慶祝自轉並歸零外層角度（確保不干擾新操作或拖曳定軸） */
+  public stopCelebrationSpin(): void {
+    this.celebrationSpin = null;
+    this.group.rotation.y = 0;
+  }
+
   /** 立即中止並清除進行中的旋轉動畫與暫時 pivot（供跳過打亂或重設使用） */
   public finishActiveAnimationImmediately(): void {
+    this.stopCelebrationSpin();
     const meshes = this.activeAnimation?.meshes ?? this.interactiveDrag?.meshes ?? [];
     for (const mesh of meshes) {
       this.group.add(mesh);
@@ -476,6 +624,9 @@ export class RubiksMesh {
     this.targetOutlineMaterial.dispose();
     for (const mat of Object.values(this.stickerMaterials)) {
       mat.dispose();
+    }
+    for (const tex of Object.values(this.colorblindTextures)) {
+      tex?.dispose();
     }
   }
 }

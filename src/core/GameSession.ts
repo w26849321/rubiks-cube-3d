@@ -1,4 +1,7 @@
+import type { InputModeTag } from './StatsStore';
 import type { CubeSize, MoveCommand } from './types';
+
+export type InputSource = 'mouse' | 'keyboard' | 'gamepad';
 
 /** 遊戲狀態機（SPEC §6：IDLE → SCRAMBLING → READY → SOLVING ↔ PAUSED → SOLVED） */
 export type GamePhase =
@@ -13,9 +16,14 @@ export interface SolveSummary {
   size: CubeSize;
   elapsedMs: number;
   moves: number;
+  scrambleLength: number;
   scrambleNotation: string;
   /** 本局是否曾使用 Undo / Redo 輔助（SPEC §12 第 5 輪） */
   assisted: boolean;
+  /** 本局 Undo / 誤觸次數（供 SPEC §9 實驗 CSV errors 欄位使用） */
+  errors: number;
+  /** 本局實際使用之輸入來源（mouse / keyboard / gamepad / mixed） */
+  inputMode: InputModeTag;
 }
 
 export interface GameSnapshot {
@@ -65,8 +73,11 @@ export class GameSession {
   private phase: GamePhase = 'IDLE';
   private size: CubeSize;
   private scrambleNotation = '';
+  private scrambleLength = 0;
   private moves = 0;
   private assisted = false;
+  private errors = 0;
+  private readonly usedInputSources = new Set<InputSource>();
   private accumulatedMs = 0;
   private runningSinceMs: number | null = null;
   private lastSummary: SolveSummary | null = null;
@@ -89,20 +100,25 @@ export class GameSession {
   }
 
   /** 開始打亂流程 */
-  public startScramble(scrambleNotation: string): void {
+  public startScramble(scrambleNotation: string, scrambleLength?: number): void {
     this.phase = 'SCRAMBLING';
     this.scrambleNotation = scrambleNotation;
+    this.scrambleLength =
+      scrambleLength ?? (scrambleNotation.trim() ? scrambleNotation.trim().split(/\s+/).length : 0);
     this.moves = 0;
     this.assisted = false;
+    this.errors = 0;
+    this.usedInputSources.clear();
     this.accumulatedMs = 0;
     this.runningSinceMs = null;
     this.lastSummary = null;
   }
 
-  /** 標記本局曾使用 Undo / Redo（不增加 HTM 步數，成績標記 assisted） */
+  /** 標記本局曾使用 Undo / Redo（不增加 HTM 步數，成績標記 assisted 並累計 errors） */
   public markAssisted(): void {
     if (this.phase === 'READY' || this.phase === 'SOLVING' || this.phase === 'PAUSED') {
       this.assisted = true;
+      this.errors += 1;
     }
   }
 
@@ -119,7 +135,11 @@ export class GameSession {
    * 玩家發起一筆有效轉動時呼叫（用於第一下有效轉動瞬間啟動計時與 HTM 計步）。
    * 回傳 true 表示此次轉動計入 HTM 步數。
    */
-  public onPlayerMoveStarted(command: MoveCommand, nowMs: number): boolean {
+  public onPlayerMoveStarted(
+    command: MoveCommand,
+    nowMs: number,
+    source: InputSource = 'keyboard',
+  ): boolean {
     if (!isEffectiveFaceMove(command, this.size)) {
       return false;
     }
@@ -129,15 +149,40 @@ export class GameSession {
       this.accumulatedMs = 0;
       this.runningSinceMs = nowMs;
       this.moves = 1;
+      this.usedInputSources.add(source);
       return true;
     }
 
     if (this.phase === 'SOLVING') {
       this.moves += 1;
+      this.usedInputSources.add(source);
       return true;
     }
 
     return false;
+  }
+
+  private resolveInputModeTag(): InputModeTag {
+    if (this.usedInputSources.size === 0) return 'keyboard';
+    if (this.usedInputSources.size === 1) {
+      return [...this.usedInputSources][0];
+    }
+    return 'mixed';
+  }
+
+  /** 建構目前局的摘要（亦可供中途放棄時輸出 solved=false 實驗紀錄） */
+  public buildAbortedSummary(nowMs: number): SolveSummary | null {
+    if (this.phase !== 'SOLVING' && this.phase !== 'PAUSED') return null;
+    return {
+      size: this.size,
+      elapsedMs: this.computeElapsedMs(nowMs) ?? 0,
+      moves: this.moves,
+      scrambleLength: this.scrambleLength,
+      scrambleNotation: this.scrambleNotation,
+      assisted: this.assisted,
+      errors: this.errors,
+      inputMode: this.resolveInputModeTag(),
+    };
   }
 
   /**
@@ -158,8 +203,11 @@ export class GameSession {
       size: this.size,
       elapsedMs: totalMs,
       moves: this.moves,
+      scrambleLength: this.scrambleLength,
       scrambleNotation: this.scrambleNotation,
       assisted: this.assisted,
+      errors: this.errors,
+      inputMode: this.resolveInputModeTag(),
     };
     return this.lastSummary;
   }
@@ -188,8 +236,11 @@ export class GameSession {
     }
     this.phase = 'IDLE';
     this.scrambleNotation = '';
+    this.scrambleLength = 0;
     this.moves = 0;
     this.assisted = false;
+    this.errors = 0;
+    this.usedInputSources.clear();
     this.accumulatedMs = 0;
     this.runningSinceMs = null;
     this.lastSummary = null;

@@ -5,6 +5,8 @@ import type { KeyboardMode } from '../input/KeyboardMapper';
 
 const FIRST_HINT_STORAGE_KEY = 'rubiks_cube_seen_drag_hint_v1';
 const KB_MODE_STORAGE_KEY = 'rubiks_cube_kb_mode_v1';
+const COLORBLIND_STORAGE_KEY = 'rubiks_cube_colorblind_v1';
+const CELEBRATION_STORAGE_KEY = 'rubiks_cube_celebration_v1';
 
 /** 安全讀取 localStorage，遇到損壞或停用時自動容錯不崩潰（SPEC §12 第 5 輪） */
 function safeReadString(key: string): string | null {
@@ -36,6 +38,22 @@ export function saveKeyboardMode(mode: KeyboardMode): void {
   safeWriteFlag(KB_MODE_STORAGE_KEY, mode);
 }
 
+export function loadSavedColorblindMode(): boolean {
+  return safeReadFlag(COLORBLIND_STORAGE_KEY);
+}
+
+export function saveColorblindMode(enabled: boolean): void {
+  safeWriteFlag(COLORBLIND_STORAGE_KEY, enabled ? '1' : '0');
+}
+
+export function loadSavedCelebrationEnabled(): boolean {
+  return safeReadString(CELEBRATION_STORAGE_KEY) !== '0';
+}
+
+export function saveCelebrationEnabled(enabled: boolean): void {
+  safeWriteFlag(CELEBRATION_STORAGE_KEY, enabled ? '1' : '0');
+}
+
 /** 點擊後立即移除按鈕焦點，確保空白鍵永遠只觸發打亂／跳過（SPEC §12 第 3 輪） */
 function blurOnClick(button: HTMLButtonElement, handler: () => void): void {
   button.addEventListener('click', () => {
@@ -44,11 +62,19 @@ function blurOnClick(button: HTMLButtonElement, handler: () => void): void {
   });
 }
 
+export interface SolvedStatsMeta {
+  isNewBest: boolean;
+  bestMs: number | null;
+  ao5Ms: number | null;
+}
+
 export interface HudCallbacks {
   onSelectSize: (size: CubeSize) => void;
   onCycleSize: () => void;
   onScrambleClick: () => void;
   onFormulaClick: () => void;
+  onStatsClick: () => void;
+  onToggleColorblind: () => void;
   onUndoClick: () => void;
   onRedoClick: () => void;
   onResetClick: () => void;
@@ -70,6 +96,8 @@ export class HudController {
   private readonly moveCountEl: HTMLElement;
   private readonly scrambleBtn: HTMLButtonElement;
   private readonly formulaBtn: HTMLButtonElement;
+  private readonly statsBtn: HTMLButtonElement;
+  private readonly colorblindBtn: HTMLButtonElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
@@ -94,12 +122,15 @@ export class HudController {
   private readonly welcomeNoticeEl: HTMLElement;
 
   private readonly solvedModal: HTMLElement;
+  private readonly solvedNewBestEl: HTMLElement;
   private readonly solvedAssistedEl: HTMLElement;
   private readonly solvedSizeEl: HTMLElement;
   private readonly solvedTimeEl: HTMLElement;
   private readonly solvedMovesEl: HTMLElement;
   private readonly solvedScrambleEl: HTMLElement;
+  private readonly solvedMetaStatsEl: HTMLElement;
   private readonly solvedAgainBtn: HTMLButtonElement;
+  private readonly solvedOpenStatsBtn: HTMLButtonElement;
   private readonly solvedCloseBtn: HTMLButtonElement;
 
   private readonly confirmModal: HTMLElement;
@@ -116,9 +147,11 @@ export class HudController {
   private readonly gpMenuScrambleBtn: HTMLButtonElement;
   private readonly gpMenuSizeBtn: HTMLButtonElement;
   private readonly gpMenuFormulaBtn: HTMLButtonElement;
+  private readonly gpMenuStatsBtn: HTMLButtonElement;
   private readonly gpMenuHelpBtn: HTMLButtonElement;
   private readonly gpMenuResetBtn: HTMLButtonElement;
 
+  private readonly statsModalBackdrop: HTMLElement;
   private readonly helpModal: HTMLElement;
   private readonly helpCloseBtn: HTMLButtonElement;
 
@@ -135,6 +168,8 @@ export class HudController {
     this.moveCountEl = this.requireEl('hud-moves');
     this.scrambleBtn = this.requireEl<HTMLButtonElement>('btn-scramble');
     this.formulaBtn = this.requireEl<HTMLButtonElement>('btn-formula');
+    this.statsBtn = this.requireEl<HTMLButtonElement>('btn-stats');
+    this.colorblindBtn = this.requireEl<HTMLButtonElement>('btn-colorblind');
     this.undoBtn = this.requireEl<HTMLButtonElement>('btn-undo');
     this.redoBtn = this.requireEl<HTMLButtonElement>('btn-redo');
     this.resetBtn = this.requireEl<HTMLButtonElement>('btn-reset');
@@ -158,12 +193,15 @@ export class HudController {
     this.welcomeNoticeEl = this.requireEl('welcome-notice');
 
     this.solvedModal = this.requireEl('solved-modal');
+    this.solvedNewBestEl = this.requireEl('solved-new-best');
     this.solvedAssistedEl = this.requireEl('solved-assisted');
     this.solvedSizeEl = this.requireEl('solved-size');
     this.solvedTimeEl = this.requireEl('solved-time');
     this.solvedMovesEl = this.requireEl('solved-moves');
     this.solvedScrambleEl = this.requireEl('solved-scramble');
+    this.solvedMetaStatsEl = this.requireEl('solved-meta-stats');
     this.solvedAgainBtn = this.requireEl<HTMLButtonElement>('solved-again');
+    this.solvedOpenStatsBtn = this.requireEl<HTMLButtonElement>('solved-open-stats');
     this.solvedCloseBtn = this.requireEl<HTMLButtonElement>('solved-close');
 
     this.confirmModal = this.requireEl('confirm-modal');
@@ -180,9 +218,11 @@ export class HudController {
     this.gpMenuScrambleBtn = this.requireEl<HTMLButtonElement>('gp-menu-scramble');
     this.gpMenuSizeBtn = this.requireEl<HTMLButtonElement>('gp-menu-size');
     this.gpMenuFormulaBtn = this.requireEl<HTMLButtonElement>('gp-menu-formula');
+    this.gpMenuStatsBtn = this.requireEl<HTMLButtonElement>('gp-menu-stats');
     this.gpMenuHelpBtn = this.requireEl<HTMLButtonElement>('gp-menu-help');
     this.gpMenuResetBtn = this.requireEl<HTMLButtonElement>('gp-menu-reset');
 
+    this.statsModalBackdrop = this.requireEl('stats-modal');
     this.helpModal = this.requireEl('help-modal');
     this.helpCloseBtn = this.requireEl<HTMLButtonElement>('help-close');
 
@@ -223,6 +263,14 @@ export class HudController {
       callbacks.onFormulaClick();
     });
 
+    blurOnClick(this.statsBtn, () => {
+      this.closeWelcome();
+      this.closeSolvedModal();
+      callbacks.onStatsClick();
+    });
+
+    blurOnClick(this.colorblindBtn, () => callbacks.onToggleColorblind());
+
     blurOnClick(this.undoBtn, () => callbacks.onUndoClick());
     blurOnClick(this.redoBtn, () => callbacks.onRedoClick());
 
@@ -259,6 +307,10 @@ export class HudController {
       this.closeSolvedModal();
       callbacks.onScrambleClick();
     });
+    blurOnClick(this.solvedOpenStatsBtn, () => {
+      this.closeSolvedModal();
+      callbacks.onStatsClick();
+    });
     blurOnClick(this.solvedCloseBtn, () => this.closeSolvedModal());
 
     // 二次確認彈窗
@@ -286,6 +338,10 @@ export class HudController {
       this.closeGamepadMenu();
       callbacks.onFormulaClick();
     });
+    blurOnClick(this.gpMenuStatsBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onStatsClick();
+    });
     blurOnClick(this.gpMenuHelpBtn, () => {
       this.closeGamepadMenu();
       this.openHelpModal();
@@ -312,7 +368,8 @@ export class HudController {
       !this.confirmModal.classList.contains('is-hidden') ||
       !this.helpModal.classList.contains('is-hidden') ||
       !this.solvedModal.classList.contains('is-hidden') ||
-      !this.gamepadMenuModal.classList.contains('is-hidden')
+      !this.gamepadMenuModal.classList.contains('is-hidden') ||
+      !this.statsModalBackdrop.classList.contains('is-hidden')
     );
   }
 
@@ -329,6 +386,7 @@ export class HudController {
     const ordered = [
       this.confirmModal,
       this.helpModal,
+      this.statsModalBackdrop,
       this.gamepadMenuModal,
       this.pauseOverlay,
       this.solvedModal,
@@ -437,6 +495,11 @@ export class HudController {
       this.clearGamepadFocusHighlights();
       return true;
     }
+    if (!this.statsModalBackdrop.classList.contains('is-hidden')) {
+      this.statsModalBackdrop.classList.add('is-hidden');
+      this.clearGamepadFocusHighlights();
+      return true;
+    }
     if (!this.gamepadMenuModal.classList.contains('is-hidden')) {
       this.closeGamepadMenu();
       return true;
@@ -479,13 +542,28 @@ export class HudController {
     this.confirmModal.classList.add('is-hidden');
   }
 
-  /** 顯示還原完成祝賀視窗 */
-  public showSolvedModal(summary: SolveSummary): void {
+  /** 更新色盲友善模式按鈕狀態 */
+  public syncColorblindButton(enabled: boolean): void {
+    this.colorblindBtn.classList.toggle('is-active-mode', enabled);
+    this.colorblindBtn.setAttribute('aria-pressed', String(enabled));
+    this.colorblindBtn.textContent = enabled ? '色盲標記：開' : '色盲標記';
+  }
+
+  /** 顯示還原完成祝賀視窗（含最佳紀錄與 ao5 摘要） */
+  public showSolvedModal(summary: SolveSummary, statsMeta?: SolvedStatsMeta): void {
+    this.solvedNewBestEl.classList.toggle('is-hidden', !(statsMeta?.isNewBest ?? false));
     this.solvedAssistedEl.classList.toggle('is-hidden', !summary.assisted);
     this.solvedSizeEl.textContent = `${summary.size}×${summary.size}`;
     this.solvedTimeEl.textContent = formatElapsedMs(summary.elapsedMs);
     this.solvedMovesEl.textContent = `${summary.moves} 步 (HTM)`;
     this.solvedScrambleEl.textContent = summary.scrambleNotation || '—';
+
+    if (statsMeta) {
+      this.solvedMetaStatsEl.textContent = `目前 ${summary.size}×${summary.size} 最佳：${formatElapsedMs(statsMeta.bestMs)}　｜　ao5：${formatElapsedMs(statsMeta.ao5Ms)}`;
+      this.solvedMetaStatsEl.classList.remove('is-hidden');
+    } else {
+      this.solvedMetaStatsEl.classList.add('is-hidden');
+    }
     this.solvedModal.classList.remove('is-hidden');
   }
 

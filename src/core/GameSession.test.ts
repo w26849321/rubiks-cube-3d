@@ -91,5 +91,20 @@ describe('GameSession 遊戲狀態機與計時器', () => {
     const summary = session.onMoveSettled(true, 1500);
     expect(summary?.moves).toBe(1);
     expect(summary?.assisted).toBe(true);
+    expect(summary?.errors).toBe(1);
+    expect(summary?.scrambleLength).toBe(1);
+    expect(summary?.inputMode).toBe('keyboard');
+  });
+
+  it('混合使用滑鼠與鍵盤時自動標記 inputMode 為 mixed', () => {
+    const session = new GameSession(3);
+    session.startScramble('R U', 2);
+    session.finishScramble();
+
+    session.onPlayerMoveStarted(parseMoveToken("U'", 3), 1000, 'mouse');
+    session.onPlayerMoveStarted(parseMoveToken("R'", 3), 1400, 'keyboard');
+    const summary = session.onMoveSettled(true, 1800);
+    expect(summary?.inputMode).toBe('mixed');
+    expect(summary?.scrambleLength).toBe(2);
   });
 });

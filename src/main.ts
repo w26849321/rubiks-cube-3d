@@ -2,10 +2,17 @@ import './styles/theme.css';
 import { CubeState, layerIndexFromCoord } from './core/CubeState';
 import { FORMULAS, type Formula } from './core/formulas';
 import { FormulaTrainer, type PlaybackSpeed, type TeachingMode } from './core/FormulaTrainer';
-import { GameSession } from './core/GameSession';
+import { GameSession, type InputSource, type SolveSummary } from './core/GameSession';
 import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
 import { generateScramble } from './core/scrambler';
+import {
+  computeAoN,
+  computeBestMs,
+  computeTps,
+  getNextTrialId,
+  type TrialRecord,
+} from './core/StatsStore';
 import type { Axis, CubeSize, MoveCommand } from './core/types';
 import { getFormulaTargetCubieIds } from './core/validate';
 import { GamepadController } from './input/GamepadController';
@@ -14,6 +21,7 @@ import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
 import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
+import { CelebrationEffect, prefersReducedMotion } from './ui/CelebrationEffect';
 import {
   FormulaPanel,
   loadCompletedFormulaIds,
@@ -21,9 +29,18 @@ import {
 } from './ui/FormulaPanel';
 import {
   HudController,
+  loadSavedCelebrationEnabled,
+  loadSavedColorblindMode,
   loadSavedKeyboardMode,
+  saveCelebrationEnabled,
+  saveColorblindMode,
   saveKeyboardMode,
 } from './ui/HudController';
+import {
+  StatsModal,
+  loadStoredTrials,
+  saveStoredTrials,
+} from './ui/StatsModal';
 
 const AXIS_INDEX: Record<Axis, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
 
@@ -65,8 +82,17 @@ function bootstrap(): void {
   const sceneContainer = document.getElementById('scene-container');
   const gizmoContainer = document.getElementById('orientation-gizmo');
   const formulaPanelRoot = document.getElementById('formula-panel');
+  const statsModalRoot = document.getElementById('stats-modal');
+  const celebrationCanvas = document.getElementById('celebration-canvas') as HTMLCanvasElement | null;
 
-  if (!appRoot || !sceneContainer || !gizmoContainer || !formulaPanelRoot) {
+  if (
+    !appRoot ||
+    !sceneContainer ||
+    !gizmoContainer ||
+    !formulaPanelRoot ||
+    !statsModalRoot ||
+    !celebrationCanvas
+  ) {
     throw new Error('找不到必要的畫面容器元素');
   }
 
@@ -79,12 +105,18 @@ function bootstrap(): void {
   const sceneManager = new SceneManager(sceneContainer);
   const gizmo = new OrientationGizmo(gizmoContainer);
 
-  // 2. 自由遊玩狀態與獨立教學狀態（兩者完全隔離，教學不污染自由計時與紀錄）
+  // 2. 自由遊玩狀態、成績紀錄與無障礙偏好（localStorage 安全容錯）
   const gameSession = new GameSession(3);
   const moveHistory = new MoveHistory();
+  const celebrationEffect = new CelebrationEffect(celebrationCanvas);
+  let trialRecords: TrialRecord[] = loadStoredTrials();
+  let colorblindMode = loadSavedColorblindMode();
+  let celebrationEnabled = loadSavedCelebrationEnabled();
+
   let freeCubeState = new CubeState(3);
   let activeCubeState: CubeState = freeCubeState;
   let rubiksMesh = new RubiksMesh(activeCubeState);
+  rubiksMesh.setColorblindMode(colorblindMode);
   sceneManager.add(rubiksMesh.group);
 
   let teachingActive = false;
@@ -99,11 +131,40 @@ function bootstrap(): void {
   // eslint-disable-next-line prefer-const
   let formulaPanel: FormulaPanel;
   // eslint-disable-next-line prefer-const
+  let statsModal: StatsModal;
+  // eslint-disable-next-line prefer-const
   let dragController: DragController;
   // eslint-disable-next-line prefer-const
   let keyboardMapper: KeyboardMapper;
   // eslint-disable-next-line prefer-const
   let gamepadController: GamepadController;
+
+  /** 將完成或中途放棄的一局存入實驗紀錄（localStorage） */
+  const appendTrialRecord = (summary: SolveSummary, solved: boolean): void => {
+    const record: TrialRecord = {
+      trial_id: getNextTrialId(trialRecords),
+      size: summary.size,
+      scramble_len: summary.scrambleLength,
+      moves: summary.moves,
+      elapsed_ms: Math.round(summary.elapsedMs),
+      errors: summary.errors,
+      solved,
+      assisted: summary.assisted,
+      tps: computeTps(summary.moves, summary.elapsedMs),
+      input_mode: summary.inputMode,
+      timestamp: new Date().toISOString(),
+    };
+    trialRecords = [...trialRecords, record];
+    saveStoredTrials(trialRecords);
+  };
+
+  /** 若計時中途確認放棄（重設／換尺寸／重新打亂），補記一筆 solved=false 供實驗統計 */
+  const recordAbortedIfSolving = (): void => {
+    const aborted = gameSession.buildAbortedSummary(performance.now());
+    if (aborted && aborted.moves > 0) {
+      appendTrialRecord(aborted, false);
+    }
+  };
 
   const clearDemoTimer = (): void => {
     if (demoStepTimer !== null) {
@@ -156,8 +217,22 @@ function bootstrap(): void {
         const summary = gameSession.onMoveSettled(isSolved, performance.now());
         if (summary) {
           gamepadController.vibrate('solved');
+
+          // 判斷是否刷新該尺寸最佳紀錄並寫入本機成績庫
+          const prevBest = computeBestMs(trialRecords, summary.size);
+          const isNewBest = prevBest === null || Math.round(summary.elapsedMs) < prevBest;
+          appendTrialRecord(summary, true);
+
+          const bestMs = computeBestMs(trialRecords, summary.size);
+          const ao5Ms = computeAoN(trialRecords, summary.size, 5);
+
+          if (celebrationEnabled && !prefersReducedMotion()) {
+            rubiksMesh.playCelebrationSpin();
+            celebrationEffect.trigger();
+          }
+
           hud.syncSession(gameSession.getSnapshot(performance.now()));
-          hud.showSolvedModal(summary);
+          hud.showSolvedModal(summary, { isNewBest, bestMs, ao5Ms });
         } else if (!flushing) {
           gamepadController.vibrate('snap');
         }
@@ -211,6 +286,7 @@ function bootstrap(): void {
       sceneManager.scene.remove(rubiksMesh.group);
       rubiksMesh.dispose();
       rubiksMesh = new RubiksMesh(state);
+      rubiksMesh.setColorblindMode(colorblindMode);
       sceneManager.add(rubiksMesh.group);
     } else {
       rubiksMesh.finishActiveAnimationImmediately();
@@ -372,6 +448,8 @@ function bootstrap(): void {
 
   // ==================== 自由遊玩控制邏輯 ====================
   const rebuildForSize = (nextSize: CubeSize): void => {
+    recordAbortedIfSolving();
+    celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
     moveHistory.clear();
@@ -390,11 +468,14 @@ function bootstrap(): void {
   };
 
   const executeReset = (): void => {
+    recordAbortedIfSolving();
+    celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
     moveHistory.clear();
 
     freeCubeState.reset();
+    rubiksMesh.finishActiveAnimationImmediately();
     rubiksMesh.syncFromState(freeCubeState);
 
     gameSession.reset(freeCubeState.size);
@@ -403,16 +484,19 @@ function bootstrap(): void {
   };
 
   const executeScramble = (): void => {
+    recordAbortedIfSolving();
+    celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
     moveHistory.clear();
 
     freeCubeState.reset();
+    rubiksMesh.finishActiveAnimationImmediately();
     rubiksMesh.syncFromState(freeCubeState);
 
     const { commands, notation } = generateScramble(freeCubeState.size);
     moveHistory.pushScrambleMoves(commands);
-    gameSession.startScramble(notation);
+    gameSession.startScramble(notation, commands.length);
     syncHistoryHud(false);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
 
@@ -490,7 +574,8 @@ function bootstrap(): void {
     return phase !== 'SCRAMBLING' && phase !== 'PAUSED';
   };
 
-  const handlePlayerMove = (command: MoveCommand): void => {
+  const handlePlayerMove = (command: MoveCommand, source: InputSource): void => {
+    rubiksMesh.stopCelebrationSpin();
     if (teachingActive) {
       handleTeachingFollowMove(command);
       return;
@@ -499,7 +584,7 @@ function bootstrap(): void {
     hud.markFirstInteractionDone();
     const now = performance.now();
     moveHistory.pushPlayerMove(command);
-    gameSession.onPlayerMoveStarted(command, now);
+    gameSession.onPlayerMoveStarted(command, now, source);
     hud.syncSession(gameSession.getSnapshot(now));
     syncHistoryHud(freeCubeState.isSolved());
     freeQueue.enqueue(command);
@@ -550,7 +635,14 @@ function bootstrap(): void {
     hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   };
 
-  // 3. 初始化 HUD 與左側公式教學面板
+  const handleToggleColorblind = (): void => {
+    colorblindMode = !colorblindMode;
+    saveColorblindMode(colorblindMode);
+    rubiksMesh.setColorblindMode(colorblindMode);
+    hud.syncColorblindButton(colorblindMode);
+  };
+
+  // 3. 初始化 HUD、成績統計彈窗與左側公式教學面板
   hud = new HudController({
     onSelectSize: handleSelectSize,
     onCycleSize: () => {
@@ -559,11 +651,35 @@ function bootstrap(): void {
     },
     onScrambleClick: handleScrambleAction,
     onFormulaClick: handleToggleFormulaMode,
+    onStatsClick: () => statsModal.open(freeCubeState.size),
+    onToggleColorblind: handleToggleColorblind,
     onUndoClick: handleUndo,
     onRedoClick: handleRedo,
     onResetClick: handleResetAction,
     onResumeClick: handleTogglePause,
     onToggleKeyboardMode: handleToggleKeyboardMode,
+  });
+
+  statsModal = new StatsModal(statsModalRoot, {
+    getRecords: () => trialRecords,
+    getCelebrationEnabled: () => celebrationEnabled,
+    onToggleCelebration: () => {
+      celebrationEnabled = !celebrationEnabled;
+      saveCelebrationEnabled(celebrationEnabled);
+    },
+    onRequestClearAll: () => {
+      hud.openConfirmModal(
+        '確定清空所有本機成績？',
+        '此動作將刪除所有尺寸的 Best / ao5 / ao12 與 CSV 紀錄，且無法復原。',
+        () => {
+          trialRecords = [];
+          saveStoredTrials(trialRecords);
+          statsModal.render();
+          hud.showToast('已清空全部本機成績紀錄');
+        },
+      );
+    },
+    onClose: () => {},
   });
 
   formulaPanel = new FormulaPanel(formulaPanelRoot, trainer, {
@@ -646,7 +762,7 @@ function bootstrap(): void {
     getCubeState: () => activeCubeState,
     getMoveQueue: () => activeQueue,
     canDrag: canPlayerTurnCube,
-    onCommitMove: handlePlayerMove,
+    onCommitMove: (cmd) => handlePlayerMove(cmd, 'mouse'),
   });
   dragController.attach();
 
@@ -654,7 +770,7 @@ function bootstrap(): void {
   const initialKbMode = loadSavedKeyboardMode();
   keyboardMapper = new KeyboardMapper({
     getSize: () => activeCubeState.size,
-    onMove: handlePlayerMove,
+    onMove: (cmd) => handlePlayerMove(cmd, 'keyboard'),
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
@@ -680,7 +796,7 @@ function bootstrap(): void {
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     canAcceptRepeat: () => activeQueue.pendingCount < 2,
     isMenuActive: () => hud.isMenuNavigationActive(),
-    onMove: handlePlayerMove,
+    onMove: (cmd) => handlePlayerMove(cmd, 'gamepad'),
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
     onOrbit: (dAzimuth, dPolar) => {
@@ -718,6 +834,7 @@ function bootstrap(): void {
   });
   gamepadController.attach();
 
+  hud.syncColorblindButton(colorblindMode);
   hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);

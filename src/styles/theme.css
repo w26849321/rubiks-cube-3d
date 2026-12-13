@@ -75,6 +75,15 @@ body {
   height: 100%;
 }
 
+.celebration-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 35;
+  pointer-events: none;
+}
+
 /* 毛玻璃面板共用樣式 */
 .glass-panel {
   background: var(--surface-glass);
@@ -635,7 +644,14 @@ body.is-teaching-mode .scramble-bar {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.top-actions .btn-ghost,
+.top-actions .btn-accent {
+  padding: 7px 11px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .brand {
@@ -1145,6 +1161,154 @@ body.is-teaching-mode .scramble-bar {
   outline: 2px solid var(--accent-hover) !important;
   outline-offset: 2px;
   box-shadow: 0 0 16px rgba(245, 158, 11, 0.45);
+}
+
+/* ==================== 階段 9：成績統計、CSV 與新紀錄樣式 ==================== */
+.new-best-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.solved-meta-stats {
+  margin: -6px 0 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.stats-card {
+  max-width: 680px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 48px);
+}
+
+.stats-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stats-title {
+  margin-bottom: 0;
+  font-size: 20px;
+}
+
+.stats-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.stats-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.58);
+  border: 1px solid var(--border-subtle);
+}
+
+.stats-box strong {
+  font-size: 16px;
+  color: var(--text-primary);
+}
+
+.stats-table-wrap {
+  max-height: 280px;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(9, 13, 22, 0.42);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.stats-empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.stats-table th {
+  position: sticky;
+  top: 0;
+  background: rgba(15, 22, 36, 0.96);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.stats-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.stats-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stats-tag.is-ok {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+.stats-tag.is-assisted {
+  background: rgba(244, 114, 182, 0.16);
+  color: #f9a8d4;
+}
+
+.stats-tag.is-dnf {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-secondary);
+}
+
+.stats-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.stats-footer .btn-accent {
+  margin-right: auto;
+}
+
+@media (max-width: 720px) {
+  .stats-summary-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .help-section h3 {

@@ -8,6 +8,7 @@
   <body>
     <div id="app" class="app-shell">
       <div id="scene-container" class="scene-container" aria-label="3D 魔術方塊視圖"></div>
+      <canvas id="celebration-canvas" class="celebration-canvas" aria-hidden="true"></canvas>
 
       <!-- 頂部 HUD：標題、尺寸切換、計時/步數與核心操作 -->
       <header class="top-bar glass-panel">
@@ -39,6 +40,8 @@
         <div class="top-actions">
           <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
           <button type="button" id="btn-formula" class="btn-ghost">學公式</button>
+          <button type="button" id="btn-stats" class="btn-ghost">成績</button>
+          <button type="button" id="btn-colorblind" class="btn-ghost" aria-pressed="false" title="在六面貼紙加上 U/D/F/B/R/L 字母與圖案標記">色盲標記</button>
           <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
           <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
           <button type="button" id="btn-reset" class="btn-ghost">重設</button>
@@ -109,6 +112,7 @@
       <div id="solved-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="solved-title">
         <div class="modal-card glass-panel">
           <span class="modal-kicker">SOLVED</span>
+          <span id="solved-new-best" class="new-best-badge is-hidden">新最佳紀錄！</span>
           <span id="solved-assisted" class="assisted-badge is-hidden">輔助 (Assisted)</span>
           <h2 id="solved-title" class="modal-title">恭喜完成還原！</h2>
           <div class="solved-stats">
@@ -129,8 +133,10 @@
             <span class="metric-label">本局打亂公式</span>
             <p id="solved-scramble" class="tabular-nums"></p>
           </div>
+          <p id="solved-meta-stats" class="solved-meta-stats tabular-nums"></p>
           <div class="modal-actions">
             <button type="button" id="solved-again" class="btn-accent">再來一局（打亂）</button>
+            <button type="button" id="solved-open-stats" class="btn-ghost">檢視成績 / CSV</button>
             <button type="button" id="solved-close" class="btn-ghost">關閉</button>
           </div>
         </div>
@@ -171,11 +177,15 @@
             <button type="button" id="gp-menu-scramble" class="btn-ghost btn-lg">打亂開局</button>
             <button type="button" id="gp-menu-size" class="btn-ghost btn-lg">切換方塊尺寸（3→4→5）</button>
             <button type="button" id="gp-menu-formula" class="btn-ghost btn-lg">開啟／關閉公式教學</button>
+            <button type="button" id="gp-menu-stats" class="btn-ghost btn-lg">成績統計與 CSV</button>
             <button type="button" id="gp-menu-help" class="btn-ghost btn-lg">操作說明</button>
             <button type="button" id="gp-menu-reset" class="btn-ghost btn-lg">重設方塊</button>
           </div>
         </div>
       </div>
+
+      <!-- 成績統計與實驗數據 CSV 匯出彈窗（階段 9） -->
+      <div id="stats-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="成績統計與實驗數據"></div>
 
       <!-- 操作說明彈窗 -->
       <div id="help-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
