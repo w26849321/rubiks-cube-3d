@@ -42,7 +42,9 @@ jobs:
 
       - name: Package Windows Portable & Setup EXE
         working-directory: desktop
-        run: npm run build:win -- -c.win.signAndEditExecutable=true
+        run: |
+          npm run sync-web
+          npx electron-builder --win --publish never "-c.win.signAndEditExecutable=true"
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
