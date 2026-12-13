@@ -13,6 +13,7 @@ import {
   GAMEPAD_ACTION_LABELS,
   GAMEPAD_BUTTON_LABELS,
   KEYBOARD_ACTION_LABELS,
+  formatGamepadBtnLabel,
   formatKeyCodeLabel,
   parseStoredGamepadBindings,
   parseStoredKeyboardBindings,
@@ -42,7 +43,7 @@ import type { KeyboardMode } from '../input/KeyboardMapper';
 const KB_BINDINGS_KEY = 'rubiks_cube_custom_kb_v1';
 const GP_BINDINGS_KEY = 'rubiks_cube_custom_gp_v1';
 const NOTATION_MODE_KEY = 'rubiks_cube_notation_display_v1';
-const NUMERIC_MAP_KEY = 'rubiks_cube_numeric_map_v1';
+const NUMERIC_MAP_KEY = 'rubiks_cube_numeric_map_v2';
 const APPEARANCE_KEY = 'rubiks_cube_appearance_v1';
 const CAMERA_RELATIVE_KB_KEY = 'rubiks_cube_cam_rel_kb_v1';
 
@@ -317,10 +318,11 @@ export class SettingsModal {
       return;
     }
 
+    const nextCode = event.code === 'Delete' ? '' : event.code;
     const updated = rebindKeyboardAction(
       this.callbacks.getKeyboardBindings(),
       action,
-      event.code,
+      nextCode,
     );
     this.cancelCaptures();
     this.callbacks.onKeyboardBindingsChange(updated);
@@ -770,36 +772,93 @@ export class SettingsModal {
     const tip = document.createElement('p');
     tip.className = 'settings-hint';
     tip.textContent =
-      '點擊任一動作右側按鍵即可重新錄製（按 Esc 取消；若與其他動作衝突會自動互換，並立即套用「個人化自訂鍵位」）。';
+      '點擊任一動作右側按鍵即可重新錄製（按 Esc 取消、按 Delete 或點 × 解除綁定；衝突會自動互換，並立即套用「個人化自訂鍵位」）。';
     container.appendChild(tip);
 
-    const grid = document.createElement('div');
-    grid.className = 'bind-grid';
-    for (const action of Object.keys(KEYBOARD_ACTION_LABELS) as CustomKeyboardAction[]) {
-      const row = document.createElement('div');
-      row.className = 'bind-row';
+    const kbSections: ReadonlyArray<{
+      title: string;
+      actions: ReadonlyArray<CustomKeyboardAction>;
+      clearable: boolean;
+    }> = [
+      {
+        title: '面轉、上下左右翻轉與層深切換',
+        actions: [
+          'U', "U'", 'D', "D'", 'L', "L'", 'R', "R'", 'F', "F'", 'B', "B'",
+          'x', "x'", 'x2', 'y', "y'", 'cycleLayer',
+        ],
+        clearable: false,
+      },
+      {
+        title: '功能快捷鍵',
+        actions: [
+          'scramble',
+          'pause',
+          'undo',
+          'redo',
+          'resetCube',
+          'toggleBottomView',
+          'resetCamera',
+          'toggleCoach',
+          'toggleNet',
+          'toggleDirPad',
+        ],
+        clearable: true,
+      },
+    ];
 
-      const label = document.createElement('span');
-      label.className = 'bind-label';
-      label.textContent = KEYBOARD_ACTION_LABELS[action];
+    for (const sec of kbSections) {
+      const heading = document.createElement('h4');
+      heading.className = 'bind-section-title';
+      heading.textContent = sec.title;
+      container.appendChild(heading);
 
-      const isCapturing = this.capturingKbAction === action;
-      const btn = this.makeBtn(
-        isCapturing ? '請按新按鍵…' : formatKeyCodeLabel(bindings[action]),
-        isCapturing ? 'btn-accent bind-key-btn' : 'btn-ghost bind-key-btn tabular-nums',
-        () => {
-          this.cancelCaptures();
-          this.capturingKbAction = action;
-          this.callbacks.setKeyboardSuspended(true);
-          window.addEventListener('keydown', this.handleCaptureKeyDown, true);
-          this.render();
-        },
-      );
+      const grid = document.createElement('div');
+      grid.className = 'bind-grid';
+      for (const action of sec.actions) {
+        const row = document.createElement('div');
+        row.className = 'bind-row';
 
-      row.append(label, btn);
-      grid.appendChild(row);
+        const label = document.createElement('span');
+        label.className = 'bind-label';
+        label.textContent = KEYBOARD_ACTION_LABELS[action];
+
+        const controls = document.createElement('div');
+        controls.className = 'bind-actions';
+
+        const isCapturing = this.capturingKbAction === action;
+        const btn = this.makeBtn(
+          isCapturing ? '請按新按鍵…' : formatKeyCodeLabel(bindings[action]),
+          isCapturing ? 'btn-accent bind-key-btn' : 'btn-ghost bind-key-btn tabular-nums',
+          () => {
+            this.cancelCaptures();
+            this.capturingKbAction = action;
+            this.callbacks.setKeyboardSuspended(true);
+            window.addEventListener('keydown', this.handleCaptureKeyDown, true);
+            this.render();
+          },
+        );
+        controls.appendChild(btn);
+
+        if (sec.clearable && bindings[action]) {
+          const clearBtn = this.makeBtn('×', 'btn-ghost bind-clear-btn', () => {
+            this.cancelCaptures();
+            const updated = rebindKeyboardAction(
+              this.callbacks.getKeyboardBindings(),
+              action,
+              '',
+            );
+            this.callbacks.onKeyboardBindingsChange(updated);
+            this.render();
+          });
+          clearBtn.title = '解除此快捷鍵綁定';
+          controls.appendChild(clearBtn);
+        }
+
+        row.append(label, controls);
+        grid.appendChild(row);
+      }
+      container.appendChild(grid);
     }
-    container.appendChild(grid);
 
     const footer = document.createElement('div');
     footer.className = 'settings-subfooter';
@@ -837,44 +896,119 @@ export class SettingsModal {
     const tip = document.createElement('p');
     tip.className = 'settings-hint';
     tip.textContent =
-      '點擊任一動作右側按鈕後，直接按下 PS5 手把上你想指定的按鍵即可完成重綁（衝突會自動互換）。';
+      '點擊任一動作右側按鈕後，直接按下 PS5 手把按鍵即可重綁（衝突會自動互換）。內建組合鍵：十字鍵 ↑/↓ 切換外／中／寬層、←/→ 左右轉；L2+十字鍵 ↑/↓ 整顆上／下翻 (x / x\')；R2+十字鍵 ↑/↓ 上下翻面 180° (x2)。下方也可將上下翻轉或各項功能額外綁成單鍵。';
     container.appendChild(tip);
 
-    const grid = document.createElement('div');
-    grid.className = 'bind-grid';
-    for (const action of Object.keys(GAMEPAD_ACTION_LABELS) as CustomGamepadAction[]) {
-      const row = document.createElement('div');
-      row.className = 'bind-row';
+    const optionalGpActions = new Set<CustomGamepadAction>([
+      'flipUp',
+      'flipDown',
+      'flipX2',
+      'scramble',
+      'toggleMenu',
+      'undo',
+      'redo',
+      'flipBottom',
+      'resetCamera',
+      'toggleCoach',
+      'toggleNet',
+    ]);
 
-      const label = document.createElement('span');
-      label.className = 'bind-label';
-      label.textContent = GAMEPAD_ACTION_LABELS[action];
+    const gpSections: ReadonlyArray<{
+      title: string;
+      actions: ReadonlyArray<CustomGamepadAction>;
+    }> = [
+      {
+        title: '面轉、修飾與上下翻轉',
+        actions: [
+          'faceU',
+          'faceD',
+          'faceL',
+          'faceR',
+          'faceF',
+          'faceB',
+          'modCcw',
+          'modDouble',
+          'flipUp',
+          'flipDown',
+          'flipX2',
+        ],
+      },
+      {
+        title: '功能快捷按鍵',
+        actions: [
+          'scramble',
+          'toggleMenu',
+          'undo',
+          'redo',
+          'flipBottom',
+          'resetCamera',
+          'toggleCoach',
+          'toggleNet',
+        ],
+      },
+    ];
 
-      const isCapturing = this.capturingGpAction === action;
-      const btn = this.makeBtn(
-        isCapturing ? '請按手把鍵…' : GAMEPAD_BUTTON_LABELS[bindings[action]],
-        isCapturing ? 'btn-accent bind-key-btn' : 'btn-ghost bind-key-btn',
-        () => {
-          this.cancelCaptures();
-          this.capturingGpAction = action;
-          this.callbacks.setGamepadCapture((pressedBtn) => {
-            this.capturingGpAction = null;
+    for (const sec of gpSections) {
+      const heading = document.createElement('h4');
+      heading.className = 'bind-section-title';
+      heading.textContent = sec.title;
+      container.appendChild(heading);
+
+      const grid = document.createElement('div');
+      grid.className = 'bind-grid';
+      for (const action of sec.actions) {
+        const row = document.createElement('div');
+        row.className = 'bind-row';
+
+        const label = document.createElement('span');
+        label.className = 'bind-label';
+        label.textContent = GAMEPAD_ACTION_LABELS[action];
+
+        const controls = document.createElement('div');
+        controls.className = 'bind-actions';
+
+        const isCapturing = this.capturingGpAction === action;
+        const btn = this.makeBtn(
+          isCapturing ? '請按手把鍵…' : formatGamepadBtnLabel(bindings[action]),
+          isCapturing ? 'btn-accent bind-key-btn' : 'btn-ghost bind-key-btn',
+          () => {
+            this.cancelCaptures();
+            this.capturingGpAction = action;
+            this.callbacks.setGamepadCapture((pressedBtn) => {
+              this.capturingGpAction = null;
+              const updated = rebindGamepadAction(
+                this.callbacks.getGamepadBindings(),
+                action,
+                pressedBtn,
+              );
+              this.callbacks.onGamepadBindingsChange(updated);
+              this.render();
+            });
+            this.render();
+          },
+        );
+        controls.appendChild(btn);
+
+        if (optionalGpActions.has(action) && bindings[action]) {
+          const clearBtn = this.makeBtn('×', 'btn-ghost bind-clear-btn', () => {
+            this.cancelCaptures();
             const updated = rebindGamepadAction(
               this.callbacks.getGamepadBindings(),
               action,
-              pressedBtn,
+              '',
             );
             this.callbacks.onGamepadBindingsChange(updated);
             this.render();
           });
-          this.render();
-        },
-      );
+          clearBtn.title = '解除此手把鍵綁定';
+          controls.appendChild(clearBtn);
+        }
 
-      row.append(label, btn);
-      grid.appendChild(row);
+        row.append(label, controls);
+        grid.appendChild(row);
+      }
+      container.appendChild(grid);
     }
-    container.appendChild(grid);
 
     const footer = document.createElement('div');
     footer.className = 'settings-subfooter';

@@ -18,15 +18,16 @@ export type BasicMoveKey =
 export type NumericNotationMap = Record<BasicMoveKey, string>;
 
 /**
- * 預設數字口訣對照表（因各地教學版本不同，明確開放使用者於設定中自由修改為自己的習慣編號）
+ * 預設數字口訣對照表（對齊常見 1–8 數字代號圖：1=R'、2=U'、3=F'、4=R、5=U、6=F、7=L、8=L'，
+ * 與預設數字小鍵盤 Num 1–8 完全一對一對應，並可於設定中自由修改）
  */
 export const DEFAULT_NUMERIC_NOTATION_MAP: NumericNotationMap = {
-  R: '1',
-  "R'": '2',
-  U: '3',
-  "U'": '4',
-  F: '5',
-  "F'": '6',
+  "R'": '1',
+  "U'": '2',
+  "F'": '3',
+  R: '4',
+  U: '5',
+  F: '6',
   L: '7',
   "L'": '8',
   D: '9',

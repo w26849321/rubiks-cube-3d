@@ -164,6 +164,16 @@ describe('GamepadController PS5 DualSense 手把核心邏輯', () => {
     queueHasRoom = true;
     controller.poll(REPEAT_INITIAL_DELAY_MS + REPEAT_INTERVAL_MS + 30, holdR);
     expect(moves).toEqual(['R', 'R', 'R']);
+
+    // 驗證 L2+十字鍵↑/↓ 上下翻轉（x / x'）與 R2+十字鍵↑ 翻面（x2）
+    moves.length = 0;
+    controller.poll(600, baseGp); // 全部放開
+    controller.poll(620, pressButtons(baseGp, [6, 12])); // L2 + DpadUp = x
+    controller.poll(640, baseGp);
+    controller.poll(660, pressButtons(baseGp, [6, 13])); // L2 + DpadDown = x'
+    controller.poll(680, baseGp);
+    controller.poll(700, pressButtons(baseGp, [7, 12])); // R2 + DpadUp = x2
+    expect(moves).toEqual(['x', "x'", 'x2']);
   });
 
   it('選單模式下十字鍵導航、✕ 確認、○ 返回，不誤觸方塊轉層', () => {

@@ -1,6 +1,6 @@
 import type { CubeSize } from './types';
 
-/** 可個人化綁定的鍵盤動作識別碼 */
+/** 可個人化綁定的鍵盤動作識別碼（含六面轉動、上下左右整顆翻轉、外/中/寬層切換與全部常用功能） */
 export type CustomKeyboardAction =
   | 'U'
   | "U'"
@@ -14,14 +14,24 @@ export type CustomKeyboardAction =
   | "F'"
   | 'B'
   | "B'"
+  | 'x'
+  | "x'"
+  | 'x2'
   | 'y'
   | "y'"
-  | 'x2'
+  | 'cycleLayer'
   | 'scramble'
+  | 'pause'
   | 'undo'
-  | 'toggleBottomView';
+  | 'redo'
+  | 'resetCube'
+  | 'toggleBottomView'
+  | 'resetCamera'
+  | 'toggleCoach'
+  | 'toggleNet'
+  | 'toggleDirPad';
 
-/** 可個人化綁定的手把動作識別碼 */
+/** 可個人化綁定的手把動作識別碼（空字串代表未綁定單鍵，可改用組合鍵） */
 export type CustomGamepadAction =
   | 'faceU'
   | 'faceD'
@@ -31,10 +41,17 @@ export type CustomGamepadAction =
   | 'faceB'
   | 'modCcw'
   | 'modDouble'
+  | 'flipUp'
+  | 'flipDown'
+  | 'flipX2'
   | 'scramble'
+  | 'toggleMenu'
   | 'undo'
+  | 'redo'
   | 'flipBottom'
-  | 'resetCamera';
+  | 'resetCamera'
+  | 'toggleCoach'
+  | 'toggleNet';
 
 /** DualSense 邏輯按鍵名稱（純字串型別，避免 core 反向依賴 input） */
 export type GamepadButtonId =
@@ -56,32 +73,44 @@ export type GamepadButtonId =
   | 'dpadRight'
   | 'touchpad';
 
-export type CustomKeyboardBindings = Record<CustomKeyboardAction, string>;
-export type CustomGamepadBindings = Record<CustomGamepadAction, GamepadButtonId>;
+export type OptionalGamepadButtonId = GamepadButtonId | '';
 
-/** 自訂鍵盤預設鍵位（基於 csTimer 順手配置，另含 V 看底面、X 上下翻面） */
+export type CustomKeyboardBindings = Record<CustomKeyboardAction, string>;
+export type CustomGamepadBindings = Record<CustomGamepadAction, OptionalGamepadButtonId>;
+
+/** 自訂鍵盤預設鍵位（右側 Num 1–8 對齊代號圖；左側 WASD 上下左右翻轉、Q 切外/中/寬層、E 翻面及完整功能鍵） */
 export const DEFAULT_CUSTOM_KEYBOARD_BINDINGS: CustomKeyboardBindings = {
-  U: 'KeyJ',
-  "U'": 'KeyF',
-  D: 'KeyS',
-  "D'": 'KeyL',
-  L: 'KeyD',
-  "L'": 'KeyE',
-  R: 'KeyI',
-  "R'": 'KeyK',
-  F: 'KeyH',
-  "F'": 'KeyG',
-  B: 'KeyW',
+  "R'": 'Numpad1',
+  "U'": 'Numpad2',
+  "F'": 'Numpad3',
+  R: 'Numpad4',
+  U: 'Numpad5',
+  F: 'Numpad6',
+  L: 'Numpad7',
+  "L'": 'Numpad8',
+  D: 'KeyI',
+  "D'": 'KeyK',
+  B: 'KeyX',
   "B'": 'KeyO',
-  y: 'Semicolon',
-  "y'": 'KeyA',
-  x2: 'KeyX',
+  x: 'KeyW',
+  "x'": 'KeyS',
+  x2: 'KeyE',
+  y: 'KeyA',
+  "y'": 'KeyD',
+  cycleLayer: 'KeyQ',
   scramble: 'Space',
-  undo: 'Backspace',
+  pause: 'KeyP',
+  undo: 'KeyZ',
+  redo: 'KeyY',
+  resetCube: 'KeyR',
   toggleBottomView: 'KeyV',
+  resetCamera: 'KeyC',
+  toggleCoach: 'KeyH',
+  toggleNet: 'KeyN',
+  toggleDirPad: 'KeyM',
 };
 
-/** 預設 PS5 DualSense 手把鍵位（對齊 SPEC §8，R3 預設快速看底面） */
+/** 預設 PS5 DualSense 手把鍵位（未綁定單鍵之上下翻轉預設可用 L2+十字鍵↑/↓ 與 R2+十字鍵↑ 觸發） */
 export const DEFAULT_CUSTOM_GAMEPAD_BINDINGS: CustomGamepadBindings = {
   faceU: 'triangle',
   faceD: 'cross',
@@ -91,10 +120,17 @@ export const DEFAULT_CUSTOM_GAMEPAD_BINDINGS: CustomGamepadBindings = {
   faceB: 'l1',
   modCcw: 'l2',
   modDouble: 'r2',
+  flipUp: '',
+  flipDown: '',
+  flipX2: '',
   scramble: 'create',
+  toggleMenu: 'options',
   undo: 'touchpad',
+  redo: '',
   flipBottom: 'r3',
   resetCamera: 'l3',
+  toggleCoach: '',
+  toggleNet: '',
 };
 
 export const KEYBOARD_ACTION_LABELS: Record<CustomKeyboardAction, string> = {
@@ -110,12 +146,22 @@ export const KEYBOARD_ACTION_LABELS: Record<CustomKeyboardAction, string> = {
   "F'": "F'（前逆 ↺）",
   B: 'B（後順 ↺）',
   "B'": "B'（後逆 ↻）",
-  y: 'y（整顆左轉）',
-  "y'": "y'（整顆右轉）",
-  x2: 'x2（上下翻面）',
+  x: 'x（整顆上翻 90°）',
+  "x'": "x'（整顆下翻 90°）",
+  x2: 'x2（上下翻面 180°）',
+  y: 'y（整顆左轉 90°）',
+  "y'": "y'（整顆右轉 90°）",
+  cycleLayer: '切換層深（外／中／寬層）',
   scramble: '打亂／跳過',
+  pause: '暫停／繼續計時',
   undo: '復原（Undo）',
+  redo: '重做（Redo）',
+  resetCube: '重設方塊',
   toggleBottomView: '快速看底面',
+  resetCamera: '重置正面視角',
+  toggleCoach: '開關即時公式提醒',
+  toggleNet: '開關 2D 展開圖',
+  toggleDirPad: '開關 18 方向操控盤',
 };
 
 export const GAMEPAD_ACTION_LABELS: Record<CustomGamepadAction, string> = {
@@ -127,10 +173,17 @@ export const GAMEPAD_ACTION_LABELS: Record<CustomGamepadAction, string> = {
   faceB: 'B 面（後）',
   modCcw: '逆時針修飾鍵',
   modDouble: '180° 修飾鍵',
+  flipUp: '整顆上翻 x（預設 L2+十字鍵↑）',
+  flipDown: '整顆下翻 x\'（預設 L2+十字鍵↓）',
+  flipX2: '上下翻面 x2（預設 R2+十字鍵↑）',
   scramble: '打亂／跳過',
+  toggleMenu: '開啟選單／暫停',
   undo: '復原（Undo）',
+  redo: '重做（Redo）',
   flipBottom: '快速看底面',
-  resetCamera: '重置預設視角',
+  resetCamera: '重置正面視角',
+  toggleCoach: '開關即時公式提醒',
+  toggleNet: '開關 2D 展開圖',
 };
 
 export const GAMEPAD_BUTTON_LABELS: Record<GamepadButtonId, string> = {
@@ -152,6 +205,10 @@ export const GAMEPAD_BUTTON_LABELS: Record<GamepadButtonId, string> = {
   dpadRight: '十字鍵 →',
   touchpad: '觸控板',
 };
+
+export function formatGamepadBtnLabel(btn: OptionalGamepadButtonId, fallback = '未綁定'): string {
+  return btn ? GAMEPAD_BUTTON_LABELS[btn] : fallback;
+}
 
 /** 將瀏覽器 KeyboardEvent.code 格式化為人類易讀名稱 */
 export function formatKeyCodeLabel(code: string): string {
@@ -187,33 +244,37 @@ export function rebindKeyboardAction(
 ): CustomKeyboardBindings {
   const next: CustomKeyboardBindings = { ...current };
   const oldCode = current[action];
-  for (const key of Object.keys(next) as CustomKeyboardAction[]) {
-    if (key !== action && next[key] === newCode) {
-      next[key] = oldCode;
+  if (newCode) {
+    for (const key of Object.keys(next) as CustomKeyboardAction[]) {
+      if (key !== action && next[key] === newCode) {
+        next[key] = oldCode;
+      }
     }
   }
   next[action] = newCode;
   return next;
 }
 
-/** 更新單一手把動作按鍵；若其他動作原本佔用同按鈕則自動互換，避免衝突 */
+/** 更新單一手把動作按鍵；若其他動作原本佔用同按鈕則自動互換，傳入空字串可解除綁定 */
 export function rebindGamepadAction(
   current: CustomGamepadBindings,
   action: CustomGamepadAction,
-  newButton: GamepadButtonId,
+  newButton: OptionalGamepadButtonId,
 ): CustomGamepadBindings {
   const next: CustomGamepadBindings = { ...current };
   const oldButton = current[action];
-  for (const key of Object.keys(next) as CustomGamepadAction[]) {
-    if (key !== action && next[key] === newButton) {
-      next[key] = oldButton;
+  if (newButton) {
+    for (const key of Object.keys(next) as CustomGamepadAction[]) {
+      if (key !== action && next[key] === newButton) {
+        next[key] = oldButton;
+      }
     }
   }
   next[action] = newButton;
   return next;
 }
 
-/** 安全反序列化鍵盤自訂綁定（資料損壞時退回預設值） */
+/** 安全反序列化鍵盤自訂綁定（資料損壞時退回預設值，新動作自動補上不衝突預設鍵） */
 export function parseStoredKeyboardBindings(raw: string | null): CustomKeyboardBindings {
   if (!raw) return { ...DEFAULT_CUSTOM_KEYBOARD_BINDINGS };
   try {
@@ -222,9 +283,17 @@ export function parseStoredKeyboardBindings(raw: string | null): CustomKeyboardB
       return { ...DEFAULT_CUSTOM_KEYBOARD_BINDINGS };
     }
     const merged: CustomKeyboardBindings = { ...DEFAULT_CUSTOM_KEYBOARD_BINDINGS };
+    const usedByStored = new Set<string>();
     for (const key of Object.keys(merged) as CustomKeyboardAction[]) {
-      if (typeof parsed[key] === 'string' && parsed[key].length > 0) {
+      if (typeof parsed[key] === 'string') {
         merged[key] = parsed[key];
+        if (parsed[key]) usedByStored.add(parsed[key]);
+      }
+    }
+    // 若舊儲存資料的某按鍵恰好佔用了新增動作的預設鍵，避免雙重綁定衝突（將新動作清為未綁定讓玩家自選）
+    for (const key of Object.keys(merged) as CustomKeyboardAction[]) {
+      if (!(key in parsed) && merged[key] && usedByStored.has(merged[key])) {
+        merged[key] = '';
       }
     }
     return merged;
@@ -245,8 +314,11 @@ export function parseStoredGamepadBindings(raw: string | null): CustomGamepadBin
     }
     const merged: CustomGamepadBindings = { ...DEFAULT_CUSTOM_GAMEPAD_BINDINGS };
     for (const key of Object.keys(merged) as CustomGamepadAction[]) {
-      if (typeof parsed[key] === 'string' && VALID_GAMEPAD_BUTTONS.has(parsed[key])) {
-        merged[key] = parsed[key] as GamepadButtonId;
+      const val = parsed[key];
+      if (val === '') {
+        merged[key] = '';
+      } else if (typeof val === 'string' && VALID_GAMEPAD_BUTTONS.has(val)) {
+        merged[key] = val as GamepadButtonId;
       }
     }
     return merged;
@@ -283,7 +355,6 @@ const SPEED_MOVE_TO_KEY: Record<string, string> = {
 
 /**
  * 將單一 WCA 轉動記號（已依視角換算者）轉換為目前 PS5 DualSense 手把操作按鍵提示。
- * 自動套用使用者自訂的手把按鍵綁定表（面鍵、逆時針修飾鍵、180° 修飾鍵）。
  */
 export function formatGamepadButtonForMove(
   wcaToken: string,
@@ -292,36 +363,37 @@ export function formatGamepadButtonForMove(
   const token = wcaToken.trim();
   if (!token) return '';
 
-  // 整顆方塊旋轉
+  const ccwLabel = formatGamepadBtnLabel(bindings.modCcw, 'L2');
+  const dblLabel = formatGamepadBtnLabel(bindings.modDouble, 'R2');
+
+  // 整顆方塊旋轉（支援單鍵綁定與 L2/R2+十字鍵↑/↓ 組合鍵）
   if (token === 'y') return '十字鍵→';
   if (token === "y'") return '十字鍵←';
   if (token === 'y2') return '十字鍵→ ×2';
-  if (token === 'x2') return '點右下 ⇅翻面';
-  if (/^[xz]['2]?$/.test(token)) return '左搖桿轉視角';
+  if (token === 'x') return bindings.flipUp ? GAMEPAD_BUTTON_LABELS[bindings.flipUp] : `${ccwLabel}+十字鍵↑`;
+  if (token === "x'") return bindings.flipDown ? GAMEPAD_BUTTON_LABELS[bindings.flipDown] : `${ccwLabel}+十字鍵↓`;
+  if (token === 'x2') return bindings.flipX2 ? GAMEPAD_BUTTON_LABELS[bindings.flipX2] : `${dblLabel}+十字鍵↑`;
+  if (/^z['2]?$/.test(token)) return '左搖桿轉視角';
 
-  const ccwLabel = GAMEPAD_BUTTON_LABELS[bindings.modCcw];
-  const dblLabel = GAMEPAD_BUTTON_LABELS[bindings.modDouble];
   const withMod = (faceBtn: string, mod: string): string => {
     if (mod === "'") return `${ccwLabel}+${faceBtn}`;
     if (mod === '2') return `${dblLabel}+${faceBtn}`;
     return faceBtn;
   };
 
-  // 中層切片 M / E / S（與 L / D / F 同向，需十字鍵↑切至中層）
   const sliceMatch = /^([MES])(['2]?)$/.exec(token);
   if (sliceMatch) {
     const faceMap: Record<'M' | 'E' | 'S', 'L' | 'D' | 'F'> = { M: 'L', E: 'D', S: 'F' };
     const face = faceMap[sliceMatch[1] as 'M' | 'E' | 'S'];
-    const faceBtn = GAMEPAD_BUTTON_LABELS[bindings[FACE_TO_GP_ACTION[face]]];
+    const faceBtn = formatGamepadBtnLabel(bindings[FACE_TO_GP_ACTION[face]], face);
     return `切中層+${withMod(faceBtn, sliceMatch[2])}`;
   }
 
-  // 外層／內層／寬層面轉（例如 R, U', F2, Rw, 2R'）
   const faceMatch = /^([23]?)([UDLRFB])(w?)(['2]?)$/.exec(token);
   if (faceMatch) {
     const [, depthStr, faceChar, wideStr, mod] = faceMatch;
     const face = faceChar as 'U' | 'D' | 'L' | 'R' | 'F' | 'B';
-    const faceBtn = GAMEPAD_BUTTON_LABELS[bindings[FACE_TO_GP_ACTION[face]]];
+    const faceBtn = formatGamepadBtnLabel(bindings[FACE_TO_GP_ACTION[face]], face);
     const core = withMod(faceBtn, mod);
     if (wideStr === 'w') return `切寬層+${core}`;
     if (depthStr) return `切第${depthStr}層+${core}`;
@@ -342,12 +414,6 @@ export function formatKeyboardKeyForMove(
   const token = wcaToken.trim();
   if (!token) return '';
 
-  if (token === 'x2') {
-    if (mode === 'custom' && bindings.x2) return formatKeyCodeLabel(bindings.x2);
-    return '點右下 ⇅翻面';
-  }
-  if (/^[xz]['2]?$/.test(token)) return '拖背景轉視角';
-
   if (mode === 'custom') {
     const direct = bindings[token as CustomKeyboardAction];
     if (direct) return formatKeyCodeLabel(direct);
@@ -355,7 +421,29 @@ export function formatKeyboardKeyForMove(
       const base = token.slice(0, -1) as CustomKeyboardAction;
       if (bindings[base]) return `${formatKeyCodeLabel(bindings[base])} ×2`;
     }
+    // 自訂模式下中層／寬層／內層：以對應外層鍵配合切換層深鍵執行
+    const sliceMatch = /^([MES])(['2]?)$/.exec(token);
+    if (sliceMatch) {
+      const faceMap: Record<'M' | 'E' | 'S', 'L' | 'D' | 'F'> = { M: 'L', E: 'D', S: 'F' };
+      const baseFace = faceMap[sliceMatch[1] as 'M' | 'E' | 'S'];
+      const mod = sliceMatch[2];
+      const actionKey = (mod === "'" ? `${baseFace}'` : baseFace) as CustomKeyboardAction;
+      const keyLabel = formatKeyCodeLabel(bindings[actionKey]);
+      return mod === '2' ? `${keyLabel} ×2` : keyLabel;
+    }
+    const faceMatch = /^([23]?)([UDLRFB])(w?)(['2]?)$/.exec(token);
+    if (faceMatch) {
+      const [, , faceChar, , mod] = faceMatch;
+      const actionKey = (mod === "'" ? `${faceChar}'` : faceChar) as CustomKeyboardAction;
+      if (bindings[actionKey]) {
+        const keyLabel = formatKeyCodeLabel(bindings[actionKey]);
+        return mod === '2' ? `${keyLabel} ×2` : keyLabel;
+      }
+    }
   }
+
+  if (token === 'x2') return '點右下 ⇅翻面';
+  if (/^[xz]['2]?$/.test(token)) return '拖背景轉視角';
 
   if (mode === 'speed') {
     if (SPEED_MOVE_TO_KEY[token]) return SPEED_MOVE_TO_KEY[token];
@@ -369,7 +457,6 @@ export function formatKeyboardKeyForMove(
     return '拖背景轉視角';
   }
 
-  // 中層切片 M / E / S
   const sliceMatch = /^([MES])(['2]?)$/.exec(token);
   if (sliceMatch) {
     const faceMap: Record<'M' | 'E' | 'S', string> = { M: 'L', E: 'D', S: 'F' };
@@ -380,7 +467,6 @@ export function formatKeyboardKeyForMove(
     return `2→${k}`;
   }
 
-  // 記號模式（或競速／自訂模式遇到寬層／內層時的標準退回）
   const faceMatch = /^([23]?)([UDLRFB])(w?)(['2]?)$/.exec(token);
   if (faceMatch) {
     const [, depthStr, faceChar, wideStr, mod] = faceMatch;
@@ -394,7 +480,7 @@ export function formatKeyboardKeyForMove(
   return token;
 }
 
-/** 統一的層深度／寬層選項定義（與 GamepadController 十字鍵上／下切換清單完全一致） */
+/** 統一的層深度／寬層選項定義（鍵盤與手把共用單一真相） */
 export interface LayerPresetSpec {
   readonly depth: number;
   readonly wide: boolean;
@@ -449,14 +535,12 @@ export function getMoveLayerRequirement(
     return { needsLayerCheck: false, depth: 1, wide: false, label: '整顆', shortLabel: '整顆' };
   }
 
-  // 中層切片 M / E / S（3×3 為第 2 層、5×5 為第 3 層）
   if (/^[MES](2'?|')?$/.test(token)) {
     const midDepth = Math.ceil(size / 2);
     const p = findPreset(midDepth, false);
     return { needsLayerCheck: true, depth: p.depth, wide: false, label: p.label, shortLabel: p.shortLabel };
   }
 
-  // 小寫寬層 r / u / f ...
   if (/^[udlrfb](2'?|')?$/.test(token)) {
     const p = findPreset(2, true);
     return { needsLayerCheck: true, depth: p.depth, wide: true, label: p.label, shortLabel: p.shortLabel };
@@ -480,10 +564,12 @@ export interface LiveLayerState {
   readonly gamepadWide: boolean;
   readonly keyboardMode: 'notation' | 'speed' | 'custom';
   readonly keyboardDepth: number;
+  readonly keyboardWide?: boolean;
+  readonly keyboardCycleKeyLabel?: string;
 }
 
 /**
- * 比對「目前裝置層深」與「目標動作所需層深」，若不一致回傳精準切換指示（含最短方向鍵次數）；
+ * 比對「目前裝置層深」與「目標動作所需層深」，若不一致回傳精準切換指示；
  * 若已在正確層深則回傳 null。
  */
 export function getLayerSwitchInstruction(
@@ -494,8 +580,9 @@ export function getLayerSwitchInstruction(
 ): { shortTag: string; fullMessage: string } | null {
   if (!required.needsLayerCheck) return null;
 
+  const presets = getLayerPresetsForSize(size);
+
   if (device === 'gamepad') {
-    const presets = getLayerPresetsForSize(size);
     const curIdx = Math.max(
       0,
       presets.findIndex((p) => p.depth === live.gamepadDepth && p.wide === live.gamepadWide),
@@ -523,10 +610,32 @@ export function getLayerSwitchInstruction(
     };
   }
 
-  // 鍵盤
+  // 鍵盤：自訂模式支援「切換層深鍵 (預設 Q)」循環外／中／寬層
+  if (live.keyboardMode === 'custom') {
+    const kbWide = Boolean(live.keyboardWide);
+    const curIdx = Math.max(
+      0,
+      presets.findIndex((p) => p.depth === live.keyboardDepth && p.wide === kbWide),
+    );
+    const targetIdx = presets.findIndex(
+      (p) => p.depth === required.depth && p.wide === required.wide,
+    );
+    if (targetIdx < 0 || curIdx === targetIdx) return null;
+
+    const steps = (targetIdx - curIdx + presets.length) % presets.length;
+    const keyName = live.keyboardCycleKeyLabel || 'Q';
+    const pressText = steps === 1 ? `按 ${keyName}` : `按 ${keyName} ×${steps}`;
+    return {
+      shortTag: `${pressText}→${required.shortLabel}`,
+      fullMessage: `目前鍵盤在「${presets[curIdx].label}」，請先${pressText} 切到「${required.label}」再轉！`,
+    };
+  }
+
+  // 鍵盤：記號模式
   if (live.keyboardMode === 'notation') {
+    const kbWide = Boolean(live.keyboardWide);
     if (required.wide) {
-      // 記號模式按住 Alt+面鍵 即可轉寬層；5×5 若目前在層深 3 但只要 2 寬層，需先切回 1 或 2
+      if (kbWide && live.keyboardDepth === required.depth) return null;
       if (required.depth === 2 && live.keyboardDepth > 2) {
         return {
           shortTag: '按2→寬層',
@@ -542,9 +651,10 @@ export function getLayerSwitchInstruction(
       return null;
     }
 
-    if (live.keyboardDepth === required.depth) return null;
-    const curLabel =
-      live.keyboardDepth === 1
+    if (!kbWide && live.keyboardDepth === required.depth) return null;
+    const curLabel = kbWide
+      ? '寬層 (Rw)'
+      : live.keyboardDepth === 1
         ? '1（外層）'
         : size === 3 || (size === 5 && live.keyboardDepth === 3)
           ? `${live.keyboardDepth}（中層）`
@@ -555,11 +665,11 @@ export function getLayerSwitchInstruction(
     };
   }
 
-  // 競速／自訂模式：外層不受層深影響；內層／中層／寬層需切記號模式或滑鼠／手把
+  // 競速模式
   if (required.depth === 1 && !required.wide) return null;
   return {
     shortTag: `需${required.shortLabel}`,
-    fullMessage: `此步需要「${required.label}」，競速／自訂鍵盤僅支援外層，請改用滑鼠拖曳、操控盤或切回「鍵盤：記號」按 ${required.depth}！`,
+    fullMessage: `此步需要「${required.label}」，競速鍵盤僅支援外層，請改用滑鼠拖曳、操控盤或切至自訂／記號模式！`,
   };
 }
 
@@ -568,7 +678,6 @@ export interface ButtonStepItem {
   readonly text: string;
 }
 
-/** 僅格式化「單純面鍵／修飾鍵」（不含層深前綴，因層深切換已由獨立 switch 步驟明確標示） */
 function formatCoreButtonOnly(
   wcaToken: string,
   device: 'gamepad' | 'keyboard',
@@ -578,8 +687,8 @@ function formatCoreButtonOnly(
 ): string {
   const token = wcaToken.trim();
   if (device === 'gamepad') {
-    const ccwLabel = GAMEPAD_BUTTON_LABELS[gpBindings.modCcw];
-    const dblLabel = GAMEPAD_BUTTON_LABELS[gpBindings.modDouble];
+    const ccwLabel = formatGamepadBtnLabel(gpBindings.modCcw, 'L2');
+    const dblLabel = formatGamepadBtnLabel(gpBindings.modDouble, 'R2');
     const withMod = (faceBtn: string, mod: string): string =>
       mod === "'" ? `${ccwLabel}+${faceBtn}` : mod === '2' ? `${dblLabel}+${faceBtn}` : faceBtn;
 
@@ -587,17 +696,16 @@ function formatCoreButtonOnly(
     if (sliceMatch) {
       const faceMap: Record<'M' | 'E' | 'S', 'L' | 'D' | 'F'> = { M: 'L', E: 'D', S: 'F' };
       const face = faceMap[sliceMatch[1] as 'M' | 'E' | 'S'];
-      return withMod(GAMEPAD_BUTTON_LABELS[gpBindings[FACE_TO_GP_ACTION[face]]], sliceMatch[2]);
+      return withMod(formatGamepadBtnLabel(gpBindings[FACE_TO_GP_ACTION[face]], face), sliceMatch[2]);
     }
     const faceMatch = /^([23]?)([UDLRFB])(w?)(['2]?)$/.exec(token);
     if (faceMatch) {
       const face = faceMatch[2] as 'U' | 'D' | 'L' | 'R' | 'F' | 'B';
-      return withMod(GAMEPAD_BUTTON_LABELS[gpBindings[FACE_TO_GP_ACTION[face]]], faceMatch[4]);
+      return withMod(formatGamepadBtnLabel(gpBindings[FACE_TO_GP_ACTION[face]], face), faceMatch[4]);
     }
     return formatGamepadButtonForMove(token, gpBindings);
   }
 
-  // 鍵盤：中層／內層在已切換層深後只按對應面鍵即可
   if (kbMode === 'notation') {
     const sliceMatch = /^([MES])(['2]?)$/.exec(token);
     if (sliceMatch) {
@@ -620,9 +728,7 @@ function formatCoreButtonOnly(
 }
 
 /**
- * 將整串 WCA 動作序列轉成「含層深切換步驟」的逐步按法清單：
- * 從玩家當下實際層深開始模擬，只要任何一步需要不同層深（例如 M2 切中層、下一歩 U 切回外層、4×4 2R2↔Uw2），
- * 就會自動在該步之前插入明確的切換指令（如 [十字鍵↑→中層] / [十字鍵↓→外層] / [按1→外層]）。
+ * 將整串 WCA 動作序列轉成「含層深切換步驟」的逐步按法清單。
  */
 export function buildFormulaButtonSteps(
   wcaTokens: readonly string[],
@@ -642,8 +748,8 @@ export function buildFormulaButtonSteps(
       items.push({ kind: 'switch', text: sw.shortTag });
       if (device === 'gamepad') {
         simLive = { ...simLive, gamepadDepth: req.depth, gamepadWide: req.wide };
-      } else if (simLive.keyboardMode === 'notation') {
-        simLive = { ...simLive, keyboardDepth: req.depth };
+      } else if (simLive.keyboardMode === 'notation' || simLive.keyboardMode === 'custom') {
+        simLive = { ...simLive, keyboardDepth: req.depth, keyboardWide: req.wide };
       }
     }
     items.push({

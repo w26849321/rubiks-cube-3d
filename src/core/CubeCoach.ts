@@ -66,25 +66,15 @@ const COLOR_ZH: Record<FaceColor, string> = {
 const SIDE_FACES: readonly ('F' | 'R' | 'B' | 'L')[] = ['F', 'R', 'B', 'L'];
 const U_PRE_MOVES: readonly string[] = ['', 'U', "U'", 'U2'];
 
-const L3_F2L_IDS: readonly string[] = [
-  'l3-f2l-basic',
-  'l3-f2l-sledge',
-  'l3-f2l-white-up',
-  'l3-f2l-split-same',
-  'l3-f2l-corner-in',
-  'l3-f2l-flip-in-slot',
-];
+const L3_F2L_IDS: readonly string[] = Array.from(
+  { length: 41 },
+  (_, i) => `l3-f2l-${String(i + 1).padStart(2, '0')}`,
+);
 
-const L3_OLL_IDS: readonly string[] = [
-  'l3-oll-33',
-  'l3-oll-37',
-  'l3-oll-44',
-  'l3-oll-31',
-  'l3-oll-32',
-  'l3-oll-51',
-  'l3-oll-28',
-  'l3-oll-57',
-];
+const L3_OLL_IDS: readonly string[] = Array.from(
+  { length: 57 },
+  (_, i) => `l3-oll-${String(i + 1).padStart(2, '0')}`,
+);
 
 const L2_OCLL_IDS: readonly string[] = [
   'l2-ocll-sune',
@@ -640,14 +630,41 @@ function findVerifiedCrossNextMoves(
   return undefined;
 }
 
-/** 高階 CFOP：偵測是否可用一條 L3 F2L 公式同時歸位 1 顆底角＋對應中層邊 */
+/** 統計 4 個 F2L 槽位（FR/FL/BR/BL 各自的「底角＋中層邊同時歸位」）已完成槽數 */
+function countSolvedF2LSlots(state: CubeState): number {
+  const center = getVirtualCenters(state);
+  const slots: Array<{ sx: -1 | 1; sz: -1 | 1; s1: Face; s2: Face }> = [
+    { sx: 1, sz: 1, s1: 'R', s2: 'F' },
+    { sx: -1, sz: 1, s1: 'L', s2: 'F' },
+    { sx: 1, sz: -1, s1: 'R', s2: 'B' },
+    { sx: -1, sz: -1, s1: 'L', s2: 'B' },
+  ];
+  let solved = 0;
+  for (const sl of slots) {
+    const cornerOk =
+      getVirtualCornerColor(state, sl.sx, -1, sl.sz, 'D') === center.D &&
+      getVirtualCornerColor(state, sl.sx, -1, sl.sz, sl.s1) === center[sl.s1] &&
+      getVirtualCornerColor(state, sl.sx, -1, sl.sz, sl.s2) === center[sl.s2];
+    const edgeOk =
+      getVirtualEdgeColor(state, sl.s1, sl.s2, sl.s1) === center[sl.s1] &&
+      getVirtualEdgeColor(state, sl.s1, sl.s2, sl.s2) === center[sl.s2];
+    if (cornerOk && edgeOk) solved++;
+  }
+  return solved;
+}
+
+/**
+ * 高階 CFOP 完整 41 式 F2L 引擎：
+ * 掃描全部 41 條無換手 F2L（繞 y 軸套用至四個槽位＋前置 U 對齊），
+ * 直接把「底角＋中層邊」成對送入槽位，並保護所有已完成的 F2L 槽位與底面十字！
+ * 若所有剩餘槽位的角邊互相卡在別的槽位內，則自動產出 3 步無損取出（R U R'）拆槽。
+ */
 function findVerifiedF2LPairMoves(
   state: CubeState,
-  currentCorners: number,
-  currentMid: number,
-): { moves: string; formula: Formula } | null {
+  currentSlots: number,
+): { moves: string; formula: Formula; isExtract: boolean } | null {
   const n = state.size;
-  let best: { moves: string; formula: Formula; gain: number; len: number } | null = null;
+  let best: { moves: string; formula: Formula; len: number } | null = null;
 
   for (const id of L3_F2L_IDS) {
     const formula = getFormulaById(id);
@@ -658,39 +675,60 @@ function findVerifiedF2LPairMoves(
         const seq = combineWithPrePostU(u, rotated);
         const clone = state.clone();
         clone.applyMoves(parseNotation(seq, n));
-        const afterB = measureHorizontalLayer(clone, 'D');
-        const afterM = countMiddleEdges(clone).solved;
-        if (afterB.cross !== 4) continue;
-        // 必須同時提升底角與中層邊（或把總完成槽位一口氣 +2），才是真正的 F2L 組槽捷徑
-        const cornerGain = afterB.corners - currentCorners;
-        const midGain = afterM - currentMid;
-        if (cornerGain >= 1 && midGain >= 1) {
-          const gain = cornerGain + midGain;
+        if (measureHorizontalLayer(clone, 'D').cross !== 4) continue;
+        if (countSolvedF2LSlots(clone) > currentSlots) {
           const len = seq.split(/\s+/).length;
-          if (!best || gain > best.gain || (gain === best.gain && len < best.len)) {
-            best = { moves: seq, formula, gain, len };
+          if (!best || len < best.len) {
+            best = { moves: seq, formula, len };
           }
         }
       }
     }
   }
+  if (best) {
+    return { moves: best.moves, formula: best.formula, isExtract: false };
+  }
 
-  return best ? { moves: best.moves, formula: best.formula } : null;
+  // 若剩餘配對的角與邊彼此交叉卡在別的未完成槽位：挑一個未完成槽位用 3 步 R U R' 無損取出至頂層！
+  const curTopPieces = countBottomColorCornersInTop(state) + countNonTopEdgesInTop(state);
+  const f2l04 = getFormulaById('l3-f2l-04')!;
+  for (const rot of [0, 1, 2, 3] as const) {
+    const seq = rotateSeqAroundY("R U R'", rot);
+    const clone = state.clone();
+    clone.applyMoves(parseNotation(seq, n));
+    if (
+      measureHorizontalLayer(clone, 'D').cross === 4 &&
+      countSolvedF2LSlots(clone) >= currentSlots &&
+      countBottomColorCornersInTop(clone) + countNonTopEdgesInTop(clone) > curTopPieces
+    ) {
+      return { moves: seq, formula: f2l04, isExtract: true };
+    }
+  }
+
+  return null;
 }
 
-/** 階段 2（第一層四角）：尋找最短已驗證的標準底角插入（或踢出底層錯位角塊）步法 */
+/** 階段 2（第一層四角）：依初階（只用標準右手/左手 4 步插入）與中階（最短 3 步插入）提供差異化步法 */
 function findVerifiedFirstLayerCornerMoves(
   state: CubeState,
   currentCorners: number,
+  style: CoachStyle,
 ): { moves: string; formulaName: string; isKickout: boolean } | null {
   const n = state.size;
-  const templates: ReadonlyArray<{ seq: string; name: string }> = [
-    { seq: "R U R'", name: '右手插入' },
-    { seq: "F' U' F", name: '左手插入' },
-    { seq: "U R U' R'", name: '右手插入' },
-    { seq: "U' F' U F", name: '左手插入' },
-    { seq: "R U2 R' U' R U R'", name: '右手插入（底色朝上）' },
-  ];
+  const templates: ReadonlyArray<{ seq: string; name: string }> =
+    style === 'beginner'
+      ? [
+          { seq: "U R U' R'", name: '右手插入（初階）' },
+          { seq: "U' L' U L", name: '左手插入（初階）' },
+          { seq: "R U R' U' R U R' U' R U R'", name: '右手循環×3（底色朝上）' },
+        ]
+      : [
+          { seq: "R U R'", name: '3步快速右入槽' },
+          { seq: "F' U' F", name: '3步快速前入槽' },
+          { seq: "U R U' R'", name: '右手插入' },
+          { seq: "U' F' U F", name: '左手插入' },
+          { seq: "R U2 R' U' R U R'", name: '底色朝上配對' },
+        ];
 
   let best: { moves: string; formulaName: string; len: number } | null = null;
   for (const tmpl of templates) {
@@ -832,6 +870,15 @@ function analyzeReducedAs3x3(
   const n = state.size;
   const center = getVirtualCenters(state);
   const bottom = measureHorizontalLayer(state, 'D');
+  const styleTag =
+    style === 'beginner' ? '初階 LBL' : style === 'advanced' ? '高階 CFOP' : '中階 4LLL';
+  const stepBadgeFor = (lblStep: string, cfopStep: string): string =>
+    isBigCubeStage3
+      ? `降階 3/3 · ${styleTag}`
+      : style === 'advanced'
+        ? `CFOP ${cfopStep}`
+        : `${styleTag} ${lblStep}`;
+
   const stagePrefix = isBigCubeStage3 ? `${n}×${n} 降階收尾 · ` : '';
 
   // 0. 優先檢查：是否底層已經拼好第一層，只是轉偏了 D / D' / D2！
@@ -840,13 +887,13 @@ function analyzeReducedAs3x3(
     if (dAlign?.completesFirstLayer) {
       return {
         stageId: 'ALIGN_FIRST_LAYER',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 2 / 7',
+        stepBadge: stepBadgeFor('2/7', '2/4'),
         title: `${stagePrefix}第一層已完成（底層只差對齊）`,
         progressText: '底面第一層已拼妥，僅底層偏了角度！',
         progressPercent: isBigCubeStage3 ? 82 : 26,
         diagnosis: `你的${COLOR_ZH[center.D]}色第一層其實已經全部拼好，只是底層沒有對齊中間層的四面中心色。`,
         nextMoves: dAlign.move,
-        tip: '照上方亮燈步驟轉一下底層，第一層立刻對齊完成，馬上進入第二層！',
+        tip: '照上方亮燈步驟轉一下底層，第一層立刻對齊完成，馬上進入下一步！',
         recommendedFormulas: [],
       };
     }
@@ -855,7 +902,7 @@ function analyzeReducedAs3x3(
     if (solvedOther) {
       return {
         stageId: 'FLIP_FIRST_LAYER',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 2 / 7',
+        stepBadge: stepBadgeFor('2/7', '2/4'),
         title: `${stagePrefix}${COLOR_ZH[solvedOther.color]}面第一層完成（請翻到底部）`,
         progressText: `${COLOR_ZH[solvedOther.color]}色第一層已完整歸位！`,
         progressPercent: isBigCubeStage3 ? 82 : 28,
@@ -863,7 +910,7 @@ function analyzeReducedAs3x3(
         nextMoves: solvedOther.flipMove,
         tip:
           solvedOther.face === 'U'
-            ? '請點右下角「⇅ 翻面」把完成的一面翻到底部，接著就能直接套用第二層邊塊公式！'
+            ? '請點右下角「⇅ 翻面」把完成的一面翻到底部，接著就能繼續解第二層！'
             : `請將「${COLOR_ZH[solvedOther.color]}面」轉到底部當底面（或照上方建議轉整顆方塊），就能接續解第二層！`,
         recommendedFormulas: pickFormulas(['l1-right-edge', 'l1-left-edge']),
       };
@@ -872,7 +919,7 @@ function analyzeReducedAs3x3(
     if (dAlign && dAlign.newCross > bottom.cross) {
       return {
         stageId: 'CROSS',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 1 / 7',
+        stepBadge: stepBadgeFor('1/7', '1/4'),
         title: `${stagePrefix}底面十字只差轉底層對齊`,
         progressText: `底面十字：${bottom.cross} → ${dAlign.newCross} / 4 條`,
         progressPercent: isBigCubeStage3 ? 76 : Math.round((bottom.cross / 4) * 14),
@@ -893,12 +940,12 @@ function analyzeReducedAs3x3(
       const isFullFakeFace = bottom.faceSameColorCount === 9;
       return {
         stageId: 'CROSS',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 1 / 7',
+        stepBadge: stepBadgeFor('1/7', '1/4'),
         title: `${stagePrefix}${isFullFakeFace ? '偵測到「假一面」（側面沒對齊）' : '底面十字側面顏色未對齊'}`,
         progressText: `底面十字：${bottom.cross} / 4 條側面正確（錯誤：${wrongFaceNames}）`,
         progressPercent: isBigCubeStage3 ? 76 + bottom.cross : Math.round((bottom.cross / 4) * 14),
         diagnosis: isFullFakeFace
-          ? `你的${COLOR_ZH[center.D]}色底面雖然 9 格都同色了，但「${wrongFaceNames}」底邊的側面顏色沒跟中心對齊！層先法必須「底面＋側面第一圈」全對齊才能解第二層。`
+          ? `你的${COLOR_ZH[center.D]}色底面雖然 9 格都同色了，但「${wrongFaceNames}」底邊的側面顏色沒跟中心對齊！必須「底面＋側面第一圈」全對齊才能進下一步。`
           : `底面${COLOR_ZH[center.D]}色十字 4 條都朝下了，但「${wrongFaceNames}」側面顏色裝錯位！`,
         nextMoves,
         tip: '依序按完上方全部亮燈步驟，就能把錯位的底邊安全調整到正確中心！',
@@ -906,9 +953,16 @@ function analyzeReducedAs3x3(
       };
     }
 
+    const crossRoadmapTip =
+      style === 'advanced'
+        ? '高階 CFOP 路線：Cross → 完整 41 式 F2L（角邊同時入槽）→ 57 式 1-look OLL → 21 式 1-look PLL！'
+        : style === 'beginner'
+          ? '初階 LBL 路線：十字 → 底角（右手/左手）→ 中邊 → 單一十字 → 小魚 Sune → Aa → Ua，公式最少最易背！'
+          : '中階 4LLL 路線：十字 → 快速底角 → 中邊 → 兩段 OLL（7 OCLL）→ 兩段 PLL！';
+
     return {
       stageId: 'CROSS',
-      stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 1 / 7',
+      stepBadge: stepBadgeFor('1/7', '1/4'),
       title: `${stagePrefix}組裝${COLOR_ZH[center.D]}色底面十字`,
       progressText: `底面十字：${bottom.cross} / 4 條已對齊`,
       progressPercent: isBigCubeStage3 ? 76 + bottom.cross : Math.round((bottom.cross / 4) * 14),
@@ -917,41 +971,45 @@ function analyzeReducedAs3x3(
           ? `還缺「${wrongFaceNames}」的${COLOR_ZH[center.D]}色底邊未歸位。`
           : undefined,
       nextMoves,
-      tip: `請照上方亮燈步驟依序全部按完，就能再對好 1 條${COLOR_ZH[center.D]}色底邊！`,
+      tip: crossRoadmapTip,
       recommendedFormulas: [],
     };
   }
 
-  // 高階 CFOP 捷徑：若在階段 2 即可用一條 L3 F2L 公式同時歸位底角＋中層邊，優先推薦！
+  // 高階 CFOP 步驟 2/4：完整 41 式 F2L 四槽引擎（徹底取代分開解底角＋中邊！）
   const mid = countMiddleEdges(state);
   if (style === 'advanced' && (bottom.corners < 4 || mid.solved < 4)) {
-    const f2lPlan = findVerifiedF2LPairMoves(state, bottom.corners, mid.solved);
+    const solvedSlots = countSolvedF2LSlots(state);
+    const f2lPlan = findVerifiedF2LPairMoves(state, solvedSlots);
     if (f2lPlan) {
       return {
         stageId: 'FIRST_LAYER',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : 'CFOP F2L',
-        title: `${stagePrefix}F2L 角邊同時入槽（${f2lPlan.formula.name}）`,
-        progressText: `前兩層進度：底角 ${bottom.corners}/4 · 中邊 ${mid.solved}/4`,
+        stepBadge: stepBadgeFor('2/7', '2/4'),
+        title: `${stagePrefix}${f2lPlan.isExtract ? 'F2L 拆槽取出角邊' : `F2L 四槽組對（${f2lPlan.formula.name}）`}`,
+        progressText: `CFOP F2L 槽位：${solvedSlots} / 4 槽已完成`,
         progressPercent: isBigCubeStage3
-          ? 84
-          : 14 + Math.round(((bottom.corners + mid.solved) / 8) * 30),
-        activeFormulaName: f2lPlan.formula.name,
+          ? 80 + solvedSlots * 2
+          : 16 + Math.round((solvedSlots / 4) * 34),
+        diagnosis: f2lPlan.isExtract
+          ? '剩餘配對的角與邊交叉卡在別的槽位中，先用 3 步無損取出至頂層再一式入槽！'
+          : `命中高階 41 式 F2L！同步歸位 1 顆底角＋1 條中層邊（不拆成初階兩階段）。`,
+        activeFormulaName: f2lPlan.isExtract ? 'F2L 拆槽取出' : f2lPlan.formula.name,
         nextMoves: f2lPlan.moves,
-        tip: '高階 CFOP 捷徑！按完上方亮燈步驟可一次把 1 顆底角與對應中層邊同時送入槽位！',
+        tip: '高階 CFOP 全程角邊同步入槽！按完上方亮燈步驟立即完成 1 組 F2L 槽位！',
         recommendedFormulas: [f2lPlan.formula],
       };
     }
   }
 
-  // 階段 2：底層四角
+  // 階段 2：底層四角（初階只用 4 步右手/左手插入；中階用 3 步快速入槽）
   if (bottom.corners < 4) {
     const isFakeCornerFace = bottom.faceSameColorCount === 9;
-    const cornerPlan = findVerifiedFirstLayerCornerMoves(state, bottom.corners);
+    const cornerPlan = findVerifiedFirstLayerCornerMoves(state, bottom.corners, style);
 
     return {
       stageId: 'FIRST_LAYER',
-      stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 2 / 7',
-      title: `${stagePrefix}${isFakeCornerFace ? '底面十字已對，但底角裝錯位！' : '完成第一層角塊'}`,
+      stepBadge: stepBadgeFor('2/7', '2/4'),
+      title: `${stagePrefix}${isFakeCornerFace ? '底面十字已對，但底角裝錯位！' : `完成第一層角塊（${style === 'beginner' ? '初階右手/左手' : '中階快速入槽'}）`}`,
       progressText: `底層角塊：${bottom.corners} / 4 顆已歸位`,
       progressPercent: isBigCubeStage3
         ? 80 + bottom.corners
@@ -976,7 +1034,7 @@ function analyzeReducedAs3x3(
 
     return {
       stageId: 'SECOND_LAYER',
-      stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 3 / 7',
+      stepBadge: stepBadgeFor('3/7', '2/4'),
       title: `${stagePrefix}${midPlan?.isKickout ? '第二層邊塊卡在中層（請先踢出）' : '還原第二層邊塊'}`,
       progressText: `中層邊塊：${mid.solved} / 4 條已歸位`,
       progressPercent: isBigCubeStage3
@@ -1001,18 +1059,20 @@ function analyzeReducedAs3x3(
   // 4×4 專屬偵測：頂面十字出現奇數條（1 或 3 條）→ 100% 是 4×4 OLL Parity！
   if (n === 4 && (top.edgesUp === 1 || top.edgesUp === 3)) {
     const parityFormula = getFormulaById('l4-4x4-oll-parity');
-    const parityPlan = findVerifiedFormulaWithU(
-      state,
-      ['l4-4x4-oll-parity'],
-      (after) => {
-        const afterEdges = measureTopLayer(after).edgesUp;
-        return afterEdges % 2 === 0 && afterEdges >= top.edgesUp;
-      },
-    ) ?? findVerifiedFormulaWithU(
-      state,
-      ['l4-4x4-oll-parity'],
-      (after) => measureTopLayer(after).edgesUp % 2 === 0,
-    );
+    const parityPlan =
+      findVerifiedFormulaWithU(
+        state,
+        ['l4-4x4-oll-parity'],
+        (after) => {
+          const afterEdges = measureTopLayer(after).edgesUp;
+          return afterEdges % 2 === 0 && afterEdges >= top.edgesUp;
+        },
+      ) ??
+      findVerifiedFormulaWithU(
+        state,
+        ['l4-4x4-oll-parity'],
+        (after) => measureTopLayer(after).edgesUp % 2 === 0,
+      );
     return {
       stageId: 'BIG_PARITY',
       stepBadge: '4×4 Parity',
@@ -1028,11 +1088,11 @@ function analyzeReducedAs3x3(
     };
   }
 
-  // 高階 CFOP 捷徑：若頂面尚未全同色，先檢查 8 條 L3 1-look OLL 是否能「一步直接全翻正頂面」！
+  // 高階 CFOP 步驟 3/4：完整 57 條 1-look OLL 全集掃描（3×3 100% 一步直接完成純色頂面！）
   if (style === 'advanced' && (top.edgesUp < 4 || top.cornersUp < 4)) {
     const oneLookOll = findVerifiedFormulaWithU(
       state,
-      [...L3_OLL_IDS, ...L2_OCLL_IDS],
+      L3_OLL_IDS,
       (after) => {
         const t = measureTopLayer(after);
         return t.edgesUp === 4 && t.cornersUp === 4;
@@ -1041,13 +1101,13 @@ function analyzeReducedAs3x3(
     if (oneLookOll) {
       return {
         stageId: 'TOP_FACE',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : 'CFOP 1-OLL',
+        stepBadge: stepBadgeFor('5/7', '3/4'),
         title: `${stagePrefix}1-look OLL（${oneLookOll.formula.name}）`,
-        progressText: `頂面邊 ${top.edgesUp}/4 · 角 ${top.cornersUp}/4 → 一步全翻正！`,
-        progressPercent: isBigCubeStage3 ? 91 : 68,
+        progressText: `頂面邊 ${top.edgesUp}/4 · 角 ${top.cornersUp}/4 → 57 式全集一步翻正！`,
+        progressPercent: isBigCubeStage3 ? 91 : 72,
         activeFormulaName: oneLookOll.formula.name,
         nextMoves: oneLookOll.moves,
-        tip: '命中高階 1-look OLL！照上方亮燈步驟一次按完即可直接完成整個純色頂面！',
+        tip: '高階 CFOP 完整 57 式 1-look OLL！一次按完直接跳過十字、整面全翻同色！',
         recommendedFormulas: [oneLookOll.formula],
       };
     }
@@ -1079,7 +1139,7 @@ function analyzeReducedAs3x3(
         );
       return {
         stageId: 'TOP_CROSS',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 4 / 7',
+        stepBadge: stepBadgeFor('4/7', '3/4'),
         title: `${stagePrefix}頂面十字（初階單一公式 · ${shapeLabel}）`,
         progressText: `頂面邊塊：${top.edgesUp} / 4 條朝上`,
         progressPercent: isBigCubeStage3 ? 90 : top.edgesUp === 0 ? 48 : 52,
@@ -1111,7 +1171,7 @@ function analyzeReducedAs3x3(
 
     return {
       stageId: 'TOP_CROSS',
-      stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 4 / 7',
+      stepBadge: stepBadgeFor('4/7', '3/4'),
       title: `${stagePrefix}頂面十字（偵測：${shapeLabel}）`,
       progressText: `頂面邊塊：${top.edgesUp} / 4 條朝上（${shapeLabel}）`,
       progressPercent: isBigCubeStage3 ? 90 : top.edgesUp === 0 ? 48 : 52,
@@ -1163,7 +1223,7 @@ function analyzeReducedAs3x3(
 
       return {
         stageId: 'TOP_FACE',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 5 / 7',
+        stepBadge: stepBadgeFor('5/7', '3/4'),
         title: `${stagePrefix}頂面全同色（初階小魚 Sune）`,
         progressText: `頂面角塊：${top.cornersUp} / 4 顆朝上`,
         progressPercent: isBigCubeStage3 ? 92 : 62 + top.cornersUp * 3,
@@ -1186,7 +1246,7 @@ function analyzeReducedAs3x3(
     const recIds = ocllPlan ? [ocllPlan.formula.id] : ['l2-ocll-sune', 'l2-ocll-antisune'];
     return {
       stageId: 'TOP_FACE',
-      stepBadge: isBigCubeStage3 ? '降階 3/3' : '步驟 5 / 7',
+      stepBadge: stepBadgeFor('5/7', '3/4'),
       title: `${stagePrefix}頂面全同色（${ocllPlan ? ocllPlan.formula.name : `${top.cornersUp} 角朝上`}）`,
       progressText: `頂面角塊：${top.cornersUp} / 4 顆朝上`,
       progressPercent: isBigCubeStage3 ? 92 : 62 + top.cornersUp * 3,
@@ -1232,7 +1292,7 @@ function analyzeReducedAs3x3(
     if (oneLookPll) {
       return {
         stageId: 'TOP_EDGES',
-        stepBadge: isBigCubeStage3 ? '降階 3/3' : 'CFOP 1-PLL',
+        stepBadge: stepBadgeFor('7/7', '4/4'),
         title: `${stagePrefix}1-look PLL 收尾（${oneLookPll.formula.name}）`,
         progressText: '高階 21 條 PLL 精準命中，一步直接通關！',
         progressPercent: 94,

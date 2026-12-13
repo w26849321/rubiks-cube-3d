@@ -3,6 +3,7 @@ import {
   getLayerPresetsForSize,
   type CustomGamepadBindings,
   type GamepadButtonId,
+  type OptionalGamepadButtonId,
 } from '../core/KeyBindings';
 import { parseMoveToken } from '../core/notation';
 import type { CubeSize, Face, MoveCommand } from '../core/types';
@@ -256,10 +257,13 @@ export interface GamepadControllerOptions {
   onMove: (command: MoveCommand) => void;
   onScramble: () => void;
   onUndo: () => void;
+  onRedo?: () => void;
   onOrbit: (deltaAzimuth: number, deltaPolar: number) => void;
   onZoom: (deltaDistance: number) => void;
   onResetCamera: () => void;
   onFlipBottomView?: () => void;
+  onToggleCoach?: () => void;
+  onToggleNet?: () => void;
   onToggleMenu: () => void;
   onMenuNavigate: (direction: 'prev' | 'next') => void;
   onMenuConfirm: () => void;
@@ -513,8 +517,9 @@ export class GamepadController {
       this.emitStatus();
     }
 
-    // Options：任何模式下皆切換選單／暫停
-    if (this.isRisingEdge('options', state.buttons.options)) {
+    // Options（或自訂選單／暫停鍵）：任何模式下皆切換選單／暫停
+    const menuBtn: LogicalButton = (this.customBindings.toggleMenu || 'options') as LogicalButton;
+    if (this.isRisingEdge(menuBtn, state.buttons[menuBtn])) {
       this.options.onToggleMenu();
       this.savePreviousButtons(state.buttons);
       return;
@@ -572,28 +577,55 @@ export class GamepadController {
     }
 
     const cb = this.customBindings;
+    const isBoundPressed = (btn: OptionalGamepadButtonId): boolean =>
+      Boolean(btn && b[btn]);
+    const isBoundRising = (btn: OptionalGamepadButtonId): boolean =>
+      Boolean(btn && this.isRisingEdge(btn, b[btn]));
 
-    if (this.isRisingEdge(cb.resetCamera, b[cb.resetCamera])) {
+    if (isBoundRising(cb.resetCamera)) {
       this.options.onResetCamera();
     }
 
-    if (this.isRisingEdge(cb.flipBottom, b[cb.flipBottom])) {
+    if (isBoundRising(cb.flipBottom)) {
       this.options.onFlipBottomView?.();
     }
 
-    // 2. 系統功能鍵：Create 打亂、Touchpad 按下 Undo（支援自訂）
-    if (this.isRisingEdge(cb.scramble, b[cb.scramble])) {
+    // 2. 系統功能鍵（皆可於設定面板自由改鍵）
+    if (isBoundRising(cb.scramble)) {
       this.options.onScramble();
     }
 
-    if (this.isRisingEdge(cb.undo, b[cb.undo])) {
+    if (isBoundRising(cb.undo)) {
       this.options.onUndo();
     }
 
-    // 3. 方向鍵上／下：切換層深度／寬層
+    if (isBoundRising(cb.redo)) {
+      this.options.onRedo?.();
+    }
+
+    if (isBoundRising(cb.toggleCoach)) {
+      this.options.onToggleCoach?.();
+    }
+
+    if (isBoundRising(cb.toggleNet)) {
+      this.options.onToggleNet?.();
+    }
+
     const size = this.options.getSize();
     const presets = getGamepadLayerPresets(size);
-    if (this.isRisingEdge('dpadUp', b.dpadUp)) {
+    const ccwHeld = isBoundPressed(cb.modCcw);
+    const doubleHeld = isBoundPressed(cb.modDouble);
+
+    // 3. 方向鍵上／下：未按修飾鍵時切換層深；按住 L2 = 整顆上下翻轉 (x / x')；按住 R2 = 上下翻面 (x2)！
+    if (ccwHeld || doubleHeld) {
+      if (this.options.canAcceptMove()) {
+        if (this.shouldFireRepeatable('dpadUp', b.dpadUp, nowMs, false)) {
+          this.options.onMove(parseMoveToken(doubleHeld ? 'x2' : 'x', size));
+        } else if (this.shouldFireRepeatable('dpadDown', b.dpadDown, nowMs, false)) {
+          this.options.onMove(parseMoveToken(doubleHeld ? 'x2' : "x'", size));
+        }
+      }
+    } else if (this.isRisingEdge('dpadUp', b.dpadUp)) {
       this.layerPresetIndex = (this.layerPresetIndex + 1) % presets.length;
       this.emitStatus();
     } else if (this.isRisingEdge('dpadDown', b.dpadDown)) {
@@ -605,6 +637,17 @@ export class GamepadController {
       return;
     }
 
+    // 3.5 自訂獨立單鍵上下翻轉（若使用者於設定面板綁定單鍵）
+    if (cb.flipUp && this.shouldFireRepeatable(cb.flipUp, b[cb.flipUp], nowMs, false)) {
+      this.options.onMove(parseMoveToken('x', size));
+    }
+    if (cb.flipDown && this.shouldFireRepeatable(cb.flipDown, b[cb.flipDown], nowMs, false)) {
+      this.options.onMove(parseMoveToken("x'", size));
+    }
+    if (cb.flipX2 && this.shouldFireRepeatable(cb.flipX2, b[cb.flipX2], nowMs, false)) {
+      this.options.onMove(parseMoveToken('x2', size));
+    }
+
     // 4. 方向鍵左／右：整顆 y' / y 旋轉（支援受佇列管制連發）
     if (this.shouldFireRepeatable('dpadLeft', b.dpadLeft, nowMs, false)) {
       this.options.onMove(parseMoveToken("y'", size));
@@ -614,7 +657,7 @@ export class GamepadController {
 
     // 5. 六個面轉鍵（依自訂綁定表對應 U/D/L/R/F/B，搭配逆時針與 180° 修飾鍵）
     const activePreset = presets[this.layerPresetIndex] ?? presets[0];
-    const customFaceMap: ReadonlyArray<readonly [LogicalButton, Face]> = [
+    const customFaceMap: ReadonlyArray<readonly [OptionalGamepadButtonId, Face]> = [
       [cb.faceU, 'U'],
       [cb.faceD, 'D'],
       [cb.faceL, 'L'],
@@ -622,10 +665,8 @@ export class GamepadController {
       [cb.faceF, 'F'],
       [cb.faceB, 'B'],
     ];
-    const ccwHeld = b[cb.modCcw];
-    const doubleHeld = b[cb.modDouble];
     for (const [btnKey, face] of customFaceMap) {
-      if (this.shouldFireRepeatable(btnKey, b[btnKey], nowMs, false)) {
+      if (btnKey && this.shouldFireRepeatable(btnKey, b[btnKey], nowMs, false)) {
         const cmd = buildGamepadFaceMove(face, size, activePreset, ccwHeld, doubleHeld);
         this.options.onMove(cmd);
       }

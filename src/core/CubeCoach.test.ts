@@ -148,8 +148,21 @@ describe('CubeCoach 層先法即時攻略小幫手', () => {
     }
   }, 15000);
 
-  it('全流程端到端驗證：初階／中階／高階三流派皆可將隨機 20 步打亂 100% 還原至 SOLVED', () => {
-    // 1. 高階 CFOP 應直接以 1-look PLL 一步解開 Jb-perm
+  it('全流程端到端驗證：初階／中階／高階三流派差異明確且皆可 100% 還原至 SOLVED', () => {
+    // 1. 高階 CFOP 在 F2L、1-look OLL (57式)、1-look PLL (21式) 皆與初／中階有明確差異
+    const f2lCube = setupFormulaState('l3-f2l-17');
+    const advF2l = analyzeCubeProgress(f2lCube, 'advanced');
+    const begF2l = analyzeCubeProgress(f2lCube, 'beginner');
+    expect(advF2l.stepBadge).toContain('CFOP');
+    expect(advF2l.title).toContain('F2L');
+    expect(begF2l.stepBadge).toContain('初階');
+
+    const oll13Cube = setupFormulaState('l3-oll-13');
+    const advOll = analyzeCubeProgress(oll13Cube, 'advanced');
+    const begOll = analyzeCubeProgress(oll13Cube, 'beginner');
+    expect(advOll.activeFormulaName).toContain('OLL 13');
+    expect(begOll.activeFormulaName).toContain('頂層十字');
+
     const jbCube = setupFormulaState('l3-pll-jb');
     const advJb = analyzeCubeProgress(jbCube, 'advanced');
     expect(advJb.activeFormulaName).toContain('Jb');

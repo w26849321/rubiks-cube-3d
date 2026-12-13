@@ -15,10 +15,11 @@ describe('notationDisplay 記號三模式轉換', () => {
     expect(formatDisplayToken('x2', 'chinese')).toBe('上下翻面');
   });
 
-  it('數字口訣模式支援預設編號與自訂對照表', () => {
-    expect(formatDisplaySequence("R U R' U'", 'numeric')).toBe('1 3 2 4');
-    expect(formatDisplayToken('R2', 'numeric')).toBe('1×2');
-    expect(formatDisplayToken('Rw', 'numeric')).toBe('寬1');
+  it('數字口訣模式支援預設 1–8 代號編號與自訂對照表', () => {
+    expect(formatDisplaySequence("R U R' U'", 'numeric')).toBe('4 5 1 2');
+    expect(formatDisplaySequence("F' F L L'", 'numeric')).toBe('3 6 7 8');
+    expect(formatDisplayToken('R2', 'numeric')).toBe('4×2');
+    expect(formatDisplayToken('Rw', 'numeric')).toBe('寬4');
 
     const custom = { ...DEFAULT_NUMERIC_NOTATION_MAP, R: '8', U: '6' };
     expect(formatDisplaySequence('R U', 'numeric', custom)).toBe('8 6');

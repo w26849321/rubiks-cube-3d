@@ -1,5 +1,6 @@
 import {
   DEFAULT_CUSTOM_KEYBOARD_BINDINGS,
+  getLayerPresetsForSize,
   type CustomKeyboardAction,
   type CustomKeyboardBindings,
 } from '../core/KeyBindings';
@@ -54,6 +55,7 @@ export interface KeyMoveInput {
   mode: KeyboardMode;
   size: CubeSize;
   layerDepth: number;
+  layerWide?: boolean;
   customBindings?: CustomKeyboardBindings;
 }
 
@@ -70,17 +72,19 @@ const CUSTOM_MOVE_ACTIONS: readonly CustomKeyboardAction[] = [
   "F'",
   'B',
   "B'",
+  'x',
+  "x'",
+  'x2',
   'y',
   "y'",
-  'x2',
 ];
 
 /**
  * 純函式鍵盤映射解析（便於單元測試與行為驗證）：
  * - 記號模式：U/D/L/R/F/B 依 layerDepth 轉動（1=外層、2=第2層、3=第3層），
- *   按住 Alt 轉為寬層（Rw / 3Rw），按住 Shift 為逆時針。
+ *   按住 Alt 或切換寬層轉為寬層（Rw / 3Rw），按住 Shift 為逆時針。
  * - 競速模式：對應 csTimer 14 鍵主鍵盤配置。
- * - 自訂模式：依使用者個人化鍵位表轉換。
+ * - 自訂模式：依使用者個人化鍵位表轉換，並支援自訂「切換層深鍵」切換外／中／內／寬層！
  */
 export function resolveKeyboardMove(input: KeyMoveInput): MoveCommand | null {
   const { code, shiftKey, altKey, mode, size } = input;
@@ -89,8 +93,20 @@ export function resolveKeyboardMove(input: KeyMoveInput): MoveCommand | null {
     if (altKey) return null;
     const bindings = input.customBindings ?? DEFAULT_CUSTOM_KEYBOARD_BINDINGS;
     for (const action of CUSTOM_MOVE_ACTIONS) {
-      if (bindings[action] === code) {
-        return parseMoveToken(action, size);
+      if (bindings[action] && bindings[action] === code) {
+        if (action.startsWith('x') || action.startsWith('y')) {
+          return parseMoveToken(action, size);
+        }
+        const face = action[0] as Face;
+        const ccw = action.endsWith("'") ? "'" : '';
+        const clampedDepth = clampLayerDepth(input.layerDepth, size);
+        if (input.layerWide) {
+          const wideDepth = Math.min(size, Math.max(2, clampedDepth));
+          const token = wideDepth <= 2 ? `${face}w${ccw}` : `${wideDepth}${face}w${ccw}`;
+          return parseMoveToken(token, size);
+        }
+        const token = clampedDepth === 1 ? `${face}${ccw}` : `${clampedDepth}${face}${ccw}`;
+        return parseMoveToken(token, size);
       }
     }
     return null;
@@ -123,7 +139,9 @@ export function resolveKeyboardMove(input: KeyMoveInput): MoveCommand | null {
 
 /** 判斷目前焦點是否落在文字輸入元件內（SPEC §12 焦點管理） */
 function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+    return false;
+  }
   const tag = target.tagName;
   return (
     tag === 'INPUT' ||
@@ -150,8 +168,15 @@ export interface KeyboardMapperOptions {
   onRedo?: () => void;
   /** 快速翻看底面／頂面視角（預設 V 鍵，可自訂） */
   onToggleBottomView?: () => void;
-  /** 層深度變更通知（數字鍵 1/2/3） */
-  onLayerDepthChange?: (depth: number) => void;
+  /** 自訂鍵盤功能鍵回呼：暫停、重設方塊、重置視角、開關提醒／展開圖／操控盤 */
+  onPause?: () => void;
+  onResetCube?: () => void;
+  onResetCamera?: () => void;
+  onToggleCoach?: () => void;
+  onToggleNet?: () => void;
+  onToggleDirPad?: () => void;
+  /** 層深度／寬層變更通知（數字鍵 1/2/3 或自訂層深切換鍵） */
+  onLayerDepthChange?: (depth: number, wide?: boolean) => void;
   /** 初始鍵盤模式（預設記號模式） */
   initialMode?: KeyboardMode;
   /** 個人化自訂鍵位表 */
@@ -159,7 +184,7 @@ export interface KeyboardMapperOptions {
 }
 
 /**
- * 鍵盤輸入控制器（支援記號／csTimer 競速／個人化自訂三模式、Alt 寬轉、1/2/3 層深度、Undo/Redo、Space/Esc/V）
+ * 鍵盤輸入控制器（支援記號／csTimer 競速／個人化自訂三模式、外/中/寬層切換、上下左右翻轉與完整功能快捷鍵）
  */
 export class KeyboardMapper {
   private readonly getSize: () => CubeSize;
@@ -170,11 +195,18 @@ export class KeyboardMapper {
   private readonly onUndo?: () => void;
   private readonly onRedo?: () => void;
   private readonly onToggleBottomView?: () => void;
-  private readonly onLayerDepthChange?: (depth: number) => void;
+  private readonly onPause?: () => void;
+  private readonly onResetCube?: () => void;
+  private readonly onResetCamera?: () => void;
+  private readonly onToggleCoach?: () => void;
+  private readonly onToggleNet?: () => void;
+  private readonly onToggleDirPad?: () => void;
+  private readonly onLayerDepthChange?: (depth: number, wide?: boolean) => void;
 
   private mode: KeyboardMode;
   private customBindings: CustomKeyboardBindings;
   private layerDepth = 1;
+  private layerWide = false;
   private suspended = false;
   private attached = false;
 
@@ -187,6 +219,12 @@ export class KeyboardMapper {
     this.onUndo = options.onUndo;
     this.onRedo = options.onRedo;
     this.onToggleBottomView = options.onToggleBottomView;
+    this.onPause = options.onPause;
+    this.onResetCube = options.onResetCube;
+    this.onResetCamera = options.onResetCamera;
+    this.onToggleCoach = options.onToggleCoach;
+    this.onToggleNet = options.onToggleNet;
+    this.onToggleDirPad = options.onToggleDirPad;
     this.onLayerDepthChange = options.onLayerDepthChange;
     this.mode = options.initialMode ?? 'notation';
     this.customBindings = options.customBindings
@@ -215,11 +253,28 @@ export class KeyboardMapper {
     return clampLayerDepth(this.layerDepth, this.getSize());
   }
 
-  public setLayerDepth(depth: number): number {
+  public getLayerWide(): boolean {
+    return this.layerWide;
+  }
+
+  public setLayerDepth(depth: number, wide = false): number {
     const next = clampLayerDepth(depth, this.getSize());
     this.layerDepth = next;
-    this.onLayerDepthChange?.(next);
+    this.layerWide = wide && next >= 2;
+    this.onLayerDepthChange?.(next, this.layerWide);
     return next;
+  }
+
+  /** 依目前尺寸循環切換層深／寬層（外層 → 中層/內層 → 寬層 …） */
+  public cycleLayerPreset(): void {
+    const presets = getLayerPresetsForSize(this.getSize());
+    const curIdx = presets.findIndex(
+      (p) => p.depth === this.getLayerDepth() && p.wide === this.layerWide,
+    );
+    const nextPreset = presets[(curIdx + 1) % presets.length] ?? presets[0];
+    this.layerDepth = nextPreset.depth;
+    this.layerWide = nextPreset.wide;
+    this.onLayerDepthChange?.(this.layerDepth, this.layerWide);
   }
 
   public attach(): void {
@@ -271,7 +326,7 @@ export class KeyboardMapper {
     }
 
     const undoCode = this.mode === 'custom' ? this.customBindings.undo : 'Backspace';
-    if (event.code === undoCode && !event.altKey && !event.shiftKey) {
+    if (undoCode && event.code === undoCode && !event.altKey && !event.shiftKey) {
       if (this.canAcceptMove && !this.canAcceptMove()) return;
       event.preventDefault();
       this.onUndo?.();
@@ -280,7 +335,7 @@ export class KeyboardMapper {
 
     // 3. Space（或自訂 scramble 鍵）：打亂或跳過打亂動畫
     const scrambleCode = this.mode === 'custom' ? this.customBindings.scramble : 'Space';
-    if (event.code === scrambleCode && !event.altKey) {
+    if (scrambleCode && event.code === scrambleCode && !event.altKey) {
       if (this.onScramble) {
         event.preventDefault();
         this.onScramble();
@@ -291,7 +346,7 @@ export class KeyboardMapper {
     // 4. 快速看底面視角（預設 V 鍵，自訂模式跟隨個人化鍵位）
     const bottomViewCode =
       this.mode === 'custom' ? this.customBindings.toggleBottomView : 'KeyV';
-    if (event.code === bottomViewCode && !event.altKey && !event.shiftKey) {
+    if (bottomViewCode && event.code === bottomViewCode && !event.altKey && !event.shiftKey) {
       if (this.canAcceptMove && !this.canAcceptMove()) return;
       if (this.onToggleBottomView) {
         event.preventDefault();
@@ -300,8 +355,54 @@ export class KeyboardMapper {
       return;
     }
 
-    // 5. 數字鍵 1 / 2 / 3 選擇層深度（SPEC §12 第 3 輪）
-    if (!event.altKey && !event.shiftKey) {
+    // 4.5 自訂模式專屬功能快捷鍵（切換外/中/寬層、暫停、重做、重設、重置視角、開關提醒／展開圖／操控盤）
+    if (this.mode === 'custom' && !event.altKey && !event.shiftKey) {
+      const cb = this.customBindings;
+      if (cb.cycleLayer && event.code === cb.cycleLayer) {
+        event.preventDefault();
+        this.cycleLayerPreset();
+        return;
+      }
+      if (cb.pause && event.code === cb.pause) {
+        event.preventDefault();
+        this.onPause?.();
+        return;
+      }
+      if (cb.redo && event.code === cb.redo) {
+        if (this.canAcceptMove && !this.canAcceptMove()) return;
+        event.preventDefault();
+        this.onRedo?.();
+        return;
+      }
+      if (cb.resetCube && event.code === cb.resetCube) {
+        event.preventDefault();
+        this.onResetCube?.();
+        return;
+      }
+      if (cb.resetCamera && event.code === cb.resetCamera) {
+        event.preventDefault();
+        this.onResetCamera?.();
+        return;
+      }
+      if (cb.toggleCoach && event.code === cb.toggleCoach) {
+        event.preventDefault();
+        this.onToggleCoach?.();
+        return;
+      }
+      if (cb.toggleNet && event.code === cb.toggleNet) {
+        event.preventDefault();
+        this.onToggleNet?.();
+        return;
+      }
+      if (cb.toggleDirPad && event.code === cb.toggleDirPad) {
+        event.preventDefault();
+        this.onToggleDirPad?.();
+        return;
+      }
+    }
+
+    // 5. 數字鍵 1 / 2 / 3 選擇層深度（僅於記號模式生效，避免攔截自訂鍵位的 Numpad1/2/3 或 Digit1/2/3！）
+    if (this.mode === 'notation' && !event.altKey && !event.shiftKey) {
       const digitDepth =
         event.code === 'Digit1' || event.code === 'Numpad1'
           ? 1
@@ -312,7 +413,7 @@ export class KeyboardMapper {
               : null;
       if (digitDepth !== null) {
         event.preventDefault();
-        this.setLayerDepth(digitDepth);
+        this.setLayerDepth(digitDepth, false);
         return;
       }
     }
@@ -327,6 +428,7 @@ export class KeyboardMapper {
       mode: this.mode,
       size: this.getSize(),
       layerDepth: this.layerDepth,
+      layerWide: this.layerWide,
       customBindings: this.customBindings,
     });
 

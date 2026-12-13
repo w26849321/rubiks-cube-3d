@@ -783,9 +783,15 @@ export class HudController {
     }
   }
 
-  /** 同步鍵盤模式與層深度指示（SPEC §12 第 3 輪） */
-  public syncKeyboardStatus(mode: KeyboardMode, layerDepth: number, size: CubeSize): void {
+  /** 同步鍵盤模式與層深度／寬層指示（記號與自訂模式皆顯示） */
+  public syncKeyboardStatus(
+    mode: KeyboardMode,
+    layerDepth: number,
+    size: CubeSize,
+    layerWide = false,
+  ): void {
     const isNotation = mode === 'notation';
+    const showLayerBadge = mode === 'notation' || mode === 'custom';
     this.kbModeBtn.textContent =
       mode === 'custom'
         ? '鍵盤：自訂'
@@ -794,20 +800,24 @@ export class HudController {
           : '鍵盤：記號';
     this.kbModeBtn.classList.toggle('is-speed', !isNotation);
 
-    // 層深度選擇僅於記號模式生效
-    this.layerDepthBadgeEl.classList.toggle('is-hidden', !isNotation);
-    const label =
-      layerDepth === 1
-        ? '外層'
-        : size === 3 || (size === 5 && layerDepth === 3)
-          ? '中層'
-          : '內層';
-    const nextText = `層深：${layerDepth}（${label}）`;
+    this.layerDepthBadgeEl.classList.toggle('is-hidden', !showLayerBadge);
+    let nextText: string;
+    if (layerWide) {
+      nextText = layerDepth >= 3 ? '層深：3寬層 (3Rw)' : '層深：寬層 (Rw)';
+    } else {
+      const label =
+        layerDepth === 1
+          ? '外層'
+          : size === 3 || (size === 5 && layerDepth === 3)
+            ? '中層'
+            : '內層';
+      nextText = `層深：${layerDepth}（${label}）`;
+    }
     const changed = this.lastLayerDepthText !== '' && this.lastLayerDepthText !== nextText;
     this.lastLayerDepthText = nextText;
     this.layerDepthBadgeEl.textContent = nextText;
 
-    if (changed && isNotation) {
+    if (changed && showLayerBadge) {
       this.layerDepthBadgeEl.classList.add('is-flash');
       if (this.depthFlashTimer !== null) window.clearTimeout(this.depthFlashTimer);
       this.depthFlashTimer = window.setTimeout(() => {

@@ -5,7 +5,11 @@ import { CubeState, layerIndexFromCoord } from './core/CubeState';
 import { FORMULAS, type Formula } from './core/formulas';
 import { FormulaTrainer, type PlaybackSpeed, type TeachingMode } from './core/FormulaTrainer';
 import { GameSession, type InputSource, type SolveSummary } from './core/GameSession';
-import type { CustomGamepadBindings, CustomKeyboardBindings } from './core/KeyBindings';
+import {
+  formatKeyCodeLabel,
+  type CustomGamepadBindings,
+  type CustomKeyboardBindings,
+} from './core/KeyBindings';
 import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
 import { parseMoveToken } from './core/notation';
@@ -613,8 +617,16 @@ function bootstrap(): void {
 
     gameSession.reset(nextSize);
     coachGuide.syncFromScratch(freeCubeState);
-    const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
-    hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, nextSize);
+    const clampedDepth = keyboardMapper.setLayerDepth(
+      keyboardMapper.getLayerDepth(),
+      keyboardMapper.getLayerWide(),
+    );
+    hud.syncKeyboardStatus(
+      keyboardMapper.getMode(),
+      clampedDepth,
+      nextSize,
+      keyboardMapper.getLayerWide(),
+    );
     gamepadController.syncForSize();
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
@@ -795,7 +807,12 @@ function bootstrap(): void {
       cur === 'notation' ? 'speed' : cur === 'speed' ? 'custom' : 'notation';
     keyboardMapper.setMode(nextMode);
     saveKeyboardMode(nextMode);
-    hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+    hud.syncKeyboardStatus(
+      nextMode,
+      keyboardMapper.getLayerDepth(),
+      activeCubeState.size,
+      keyboardMapper.getLayerWide(),
+    );
     renderCoachView();
     formulaPanel.render();
   };
@@ -847,14 +864,21 @@ function bootstrap(): void {
       gamepadWide: gpPreset.wide,
       keyboardMode: keyboardMapper ? keyboardMapper.getMode() : initialKbMode,
       keyboardDepth: keyboardMapper ? keyboardMapper.getLayerDepth() : 1,
+      keyboardWide: keyboardMapper ? keyboardMapper.getLayerWide() : false,
+      keyboardCycleKeyLabel: formatKeyCodeLabel(customKbBindings.cycleLayer),
       keyboardBindings: customKbBindings,
       onSyncLayerForMove: (depth: number, wide: boolean) => {
         if (gamepadController) {
           gamepadController.setLayerPreset(depth, wide);
         }
         if (keyboardMapper) {
-          const clamped = keyboardMapper.setLayerDepth(depth);
-          hud.syncKeyboardStatus(keyboardMapper.getMode(), clamped, activeCubeState.size);
+          const clamped = keyboardMapper.setLayerDepth(depth, wide);
+          hud.syncKeyboardStatus(
+            keyboardMapper.getMode(),
+            clamped,
+            activeCubeState.size,
+            keyboardMapper.getLayerWide(),
+          );
         }
         renderCoachView();
         formulaPanel.render();
@@ -1000,7 +1024,12 @@ function bootstrap(): void {
     onKeyboardModeChange: (mode) => {
       keyboardMapper.setMode(mode);
       saveKeyboardMode(mode);
-      hud.syncKeyboardStatus(mode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+      hud.syncKeyboardStatus(
+        mode,
+        keyboardMapper.getLayerDepth(),
+        activeCubeState.size,
+        keyboardMapper.getLayerWide(),
+      );
       renderCoachView();
       formulaPanel.render();
     },
@@ -1165,11 +1194,22 @@ function bootstrap(): void {
     },
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     onScramble: handleScrambleAction,
+    onPause: handleTogglePause,
     onUndo: handleUndo,
     onRedo: handleRedo,
+    onResetCube: handleResetAction,
     onToggleBottomView: handleToggleBottomView,
-    onLayerDepthChange: (depth) => {
-      hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, activeCubeState.size);
+    onResetCamera: handleResetCameraView,
+    onToggleCoach: handleToggleCoach,
+    onToggleNet: handleToggleNet,
+    onToggleDirPad: handleToggleDirPad,
+    onLayerDepthChange: (depth, wide) => {
+      hud.syncKeyboardStatus(
+        keyboardMapper.getMode(),
+        depth,
+        activeCubeState.size,
+        Boolean(wide),
+      );
       renderCoachView();
       formulaPanel.render();
     },
@@ -1205,6 +1245,7 @@ function bootstrap(): void {
     },
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
+    onRedo: handleRedo,
     onOrbit: (dAzimuth, dPolar) => {
       if (!dragController.isDragging) {
         sceneManager.orbitBy(dAzimuth, dPolar);
@@ -1213,6 +1254,8 @@ function bootstrap(): void {
     onZoom: (dDist) => sceneManager.zoomBy(dDist),
     onResetCamera: handleResetCameraView,
     onFlipBottomView: handleToggleBottomView,
+    onToggleCoach: handleToggleCoach,
+    onToggleNet: handleToggleNet,
     customBindings: customGpBindings,
     onToggleMenu: () => {
       if (settingsModal.isOpen()) {
@@ -1267,7 +1310,12 @@ function bootstrap(): void {
   hud.setNotationFormatter((seq) =>
     formatDisplaySequence(seq, notationDisplayMode, numericNotationMap),
   );
-  hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+  hud.syncKeyboardStatus(
+    initialKbMode,
+    keyboardMapper.getLayerDepth(),
+    activeCubeState.size,
+    keyboardMapper.getLayerWide(),
+  );
   syncFacingBadge(true);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);

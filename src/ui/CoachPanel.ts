@@ -92,6 +92,8 @@ export interface ControlHintContext {
   gamepadWide: boolean;
   keyboardMode: KeyboardMode;
   keyboardDepth: number;
+  keyboardWide: boolean;
+  keyboardCycleKeyLabel: string;
   keyboardBindings: CustomKeyboardBindings;
   onSyncLayerForMove?: (depth: number, wide: boolean) => void;
 }
@@ -159,6 +161,8 @@ export class CoachPanel {
       gamepadWide: ctx.gamepadWide,
       keyboardMode: ctx.keyboardMode,
       keyboardDepth: ctx.keyboardDepth,
+      keyboardWide: ctx.keyboardWide,
+      keyboardCycleKeyLabel: ctx.keyboardCycleKeyLabel,
     };
   }
 

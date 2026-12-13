@@ -96,10 +96,8 @@
       <!-- 左側公式學習路徑與教學播放器抽屜（階段 7） -->
       <aside id="formula-panel" class="formula-panel glass-panel is-hidden" aria-label="公式庫與互動教學"></aside>
 
-      <!-- 右側工具直欄：即時公式提醒＋2D 六面展開圖＋18 方向直覺操控盤（互不重疊） -->
-      <div class="right-dock">
-        <aside id="coach-panel" class="coach-panel glass-panel" aria-label="層先法即時公式提醒"></aside>
-
+      <!-- 左側工具直欄：2D 六面展開圖＋18 方向直覺操控盤（教學模式自動移至右側不與公式面板重疊） -->
+      <div class="left-dock">
         <aside id="net-card" class="net-card glass-panel is-hidden" aria-label="即時 2D 六面展開圖">
           <div class="net-card-header">
             <span>2D 六面展開圖</span>
@@ -108,6 +106,11 @@
         </aside>
 
         <aside id="direction-pad" class="direction-pad glass-panel is-hidden" aria-label="18 方向直覺操控盤"></aside>
+      </div>
+
+      <!-- 右側工具直欄：即時公式提醒（獨立佔據右側空間，與左側工具同時開啟也絕不裁切） -->
+      <div class="right-dock">
+        <aside id="coach-panel" class="coach-panel glass-panel" aria-label="層先法即時公式提醒"></aside>
       </div>
 
       <!-- 右下角方位指示器＋快速翻看底面控制列 -->

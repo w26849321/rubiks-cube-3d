@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { clampLayerDepth, resolveKeyboardMove } from './KeyboardMapper';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CUSTOM_KEYBOARD_BINDINGS } from '../core/KeyBindings';
+import { KeyboardMapper, clampLayerDepth, resolveKeyboardMove } from './KeyboardMapper';
 
 describe('KeyboardMapper 雙模式與層深度解析', () => {
   it('記號模式：基本面、Shift 逆時針、Alt 寬轉與層深度 1/2/3 正確', () => {
@@ -117,6 +118,79 @@ describe('KeyboardMapper 雙模式與層深度解析', () => {
         layerDepth: 1,
       });
       expect(cmd?.notation).toBe(expectedNotation);
+    }
+  });
+
+  it('自訂鍵盤模式：Num 1 / Num 2 / Num 3（R\' / U\' / F\'）不被層深 1/2/3 攔截，全部 1–8 小鍵盤皆正確觸發', () => {
+    const fired: string[] = [];
+    const onLayerDepthChange = vi.fn();
+
+    // 在 Node 測試環境模擬 window.addEventListener
+    let keydownHandler: ((e: KeyboardEvent) => void) | null = null;
+    const origWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        addEventListener: (ev: string, fn: (e: KeyboardEvent) => void) => {
+          if (ev === 'keydown') keydownHandler = fn;
+        },
+        removeEventListener: vi.fn(),
+      },
+    });
+
+    try {
+      const mapper = new KeyboardMapper({
+        getSize: () => 3,
+        onMove: (cmd) => fired.push(cmd.notation),
+        onLayerDepthChange,
+        initialMode: 'custom',
+        customBindings: DEFAULT_CUSTOM_KEYBOARD_BINDINGS,
+      });
+      mapper.attach();
+
+      const dispatch = (code: string) => {
+        keydownHandler?.({
+          code,
+          shiftKey: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          repeat: false,
+          target: null,
+          preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent);
+      };
+
+      for (const code of [
+        'Numpad1',
+        'Numpad2',
+        'Numpad3',
+        'Numpad4',
+        'Numpad5',
+        'Numpad6',
+        'Numpad7',
+        'Numpad8',
+      ]) {
+        dispatch(code);
+      }
+
+      expect(fired).toEqual(["R'", "U'", "F'", 'R', 'U', 'F', 'L', "L'"]);
+      expect(onLayerDepthChange).not.toHaveBeenCalled();
+
+      // 測試自訂層深切換鍵 Q（外層 → 中層 → 寬層）與上下翻轉 W/S/E！
+      fired.length = 0;
+      dispatch('KeyW'); // x 上翻
+      dispatch('KeyS'); // x' 下翻
+      dispatch('KeyE'); // x2 翻面
+      dispatch('KeyQ'); // 切至中層 (depth=2, wide=false)
+      dispatch('Numpad4'); // 2R (3×3 中層)
+      dispatch('KeyQ'); // 切至寬層 (depth=2, wide=true)
+      dispatch('Numpad4'); // Rw
+      dispatch('KeyQ'); // 切回外層
+      expect(fired).toEqual(['x', "x'", 'x2', '2R', 'Rw']);
+      expect(onLayerDepthChange).toHaveBeenCalledTimes(3);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
     }
   });
 });

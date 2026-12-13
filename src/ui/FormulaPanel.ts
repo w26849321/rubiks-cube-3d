@@ -148,6 +148,7 @@ export class FormulaPanel {
   private readonly callbacks: FormulaPanelCallbacks;
 
   private activeLevel: FormulaLevel = 'L1';
+  private l3SubFilter: 'all' | 'F2L' | 'OLL' | 'PLL' = 'all';
   private isOpen = false;
   private followMessage: string | null = null;
   private followJustCompleted = false;
@@ -198,7 +199,11 @@ export class FormulaPanel {
     const currentFormula = this.trainer.getFormula();
     const recommended = this.trainer.getRecommendedNext(FORMULAS);
     const completedCount = this.trainer.getCompletedIds().length;
-    const levelFormulas = getFormulasByLevel(this.activeLevel);
+    const rawLevelFormulas = getFormulasByLevel(this.activeLevel);
+    const levelFormulas =
+      this.activeLevel === 'L3' && this.l3SubFilter !== 'all'
+        ? rawLevelFormulas.filter((f) => f.category.includes(this.l3SubFilter))
+        : rawLevelFormulas;
 
     this.root.innerHTML = '';
 
@@ -269,6 +274,31 @@ export class FormulaPanel {
     // 3. 選定公式之互動教學與播放器區
     if (currentFormula) {
       this.root.appendChild(this.buildDetailCard(currentFormula, recommended));
+    }
+
+    // 3.5 L3 高階公式專屬分類篩選（全部 119 / F2L 41 / OLL 57 / PLL 21）
+    if (this.activeLevel === 'L3') {
+      const filterRow = document.createElement('div');
+      filterRow.className = 'fp-notation-row';
+      const filterDefs: ReadonlyArray<{ id: 'all' | 'F2L' | 'OLL' | 'PLL'; label: string }> = [
+        { id: 'all', label: `全部 ${rawLevelFormulas.length}` },
+        { id: 'F2L', label: 'F2L 41' },
+        { id: 'OLL', label: 'OLL 57' },
+        { id: 'PLL', label: 'PLL 21' },
+      ];
+      for (const def of filterDefs) {
+        filterRow.appendChild(
+          this.makeBtn(
+            def.label,
+            def.id === this.l3SubFilter ? 'fp-speed-btn is-active' : 'fp-speed-btn',
+            () => {
+              this.l3SubFilter = def.id;
+              this.render();
+            },
+          ),
+        );
+      }
+      this.root.appendChild(filterRow);
     }
 
     // 4. 學習路徑公式清單
@@ -519,6 +549,8 @@ export class FormulaPanel {
             gamepadWide: ctrlCtx.gamepadWide,
             keyboardMode: ctrlCtx.keyboardMode,
             keyboardDepth: ctrlCtx.keyboardDepth,
+            keyboardWide: ctrlCtx.keyboardWide,
+            keyboardCycleKeyLabel: ctrlCtx.keyboardCycleKeyLabel,
           });
           const layerNotice = sw
             ? `<span class="fp-layer-warn">⚠️ ${sw.fullMessage}</span>`

@@ -916,7 +916,35 @@ body.is-teaching-mode .scramble-bar {
   color: var(--accent-hover);
 }
 
-/* 右側工具停靠直欄（2D 展開圖 + 18 方向操控盤垂直排列，絕不互蓋） */
+/* 左側工具停靠直欄（2D 展開圖 + 18 方向操控盤；自由遊玩靠左、教學模式自動切到右側避開公式面板） */
+.left-dock {
+  position: fixed;
+  top: 76px;
+  left: 20px;
+  bottom: 148px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  pointer-events: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.left-dock > * {
+  pointer-events: auto;
+}
+
+body.is-teaching-mode .left-dock {
+  left: auto;
+  right: 20px;
+  bottom: 190px;
+  align-items: flex-end;
+}
+
+/* 右側工具停靠直欄（即時公式提醒獨立停靠，高度充裕不擠壓） */
 .right-dock {
   position: fixed;
   top: 76px;
@@ -929,7 +957,8 @@ body.is-teaching-mode .scramble-bar {
   gap: 10px;
   pointer-events: none;
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .right-dock > * {
@@ -1764,6 +1793,11 @@ body.is-teaching-mode .coach-panel {
   -webkit-backdrop-filter: blur(6px);
 }
 
+/* 二次確認彈窗永遠置頂於成績統計、外觀設定與說明視窗之上 */
+#confirm-modal {
+  z-index: 60;
+}
+
 .modal-card {
   width: 100%;
   max-width: 460px;
@@ -2169,6 +2203,14 @@ body.is-teaching-mode .coach-panel {
   color: var(--text-secondary);
 }
 
+.bind-section-title {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--accent-hover);
+}
+
 .bind-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2191,11 +2233,31 @@ body.is-teaching-mode .coach-panel {
   color: var(--text-primary);
 }
 
+.bind-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .bind-key-btn {
-  min-width: 88px;
+  min-width: 84px;
   padding: 5px 10px;
   font-size: 12px;
   text-align: center;
+}
+
+.bind-clear-btn {
+  min-width: 26px;
+  padding: 4px 7px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.bind-clear-btn:hover {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
 }
 
 .num-map-input {
