@@ -40,8 +40,10 @@
         <div class="top-actions">
           <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
           <button type="button" id="btn-formula" class="btn-ghost">學公式</button>
+          <button type="button" id="btn-net" class="btn-ghost" aria-pressed="false" title="顯示即時 2D 六面展開圖（免轉視角看底面與背面）">展開圖</button>
           <button type="button" id="btn-stats" class="btn-ghost">成績</button>
-          <button type="button" id="btn-colorblind" class="btn-ghost" aria-pressed="false" title="在六面貼紙加上 U/D/F/B/R/L 字母與圖案標記">色盲標記</button>
+          <button type="button" id="btn-settings" class="btn-ghost" title="手把藍牙連線檢測、自訂鍵盤／手把與數字口訣設定">設定</button>
+          <button type="button" id="btn-colorblind" class="btn-ghost" aria-pressed="false" title="在六面貼紙加上 U/D/F/B/R/L 字母與圖案標記">色盲</button>
           <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
           <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
           <button type="button" id="btn-reset" class="btn-ghost">重設</button>
@@ -84,10 +86,23 @@
       <!-- 左側公式學習路徑與教學播放器抽屜（階段 7） -->
       <aside id="formula-panel" class="formula-panel glass-panel is-hidden" aria-label="公式庫與互動教學"></aside>
 
-      <!-- 右下角方位指示器 -->
-      <aside class="gizmo-card glass-panel" aria-label="方位指示器">
+      <!-- 右上角即時 2D 六面展開圖（可開關，免翻轉即可瞄到底面與背面） -->
+      <aside id="net-card" class="net-card glass-panel is-hidden" aria-label="即時 2D 六面展開圖">
+        <div class="net-card-header">
+          <span>2D 六面展開圖</span>
+        </div>
+        <div id="net-svg-host" class="net-svg-host"></div>
+      </aside>
+
+      <!-- 右下角方位指示器＋快速翻看底面控制列 -->
+      <aside class="gizmo-card glass-panel" aria-label="方位指示器與快速視角">
         <div id="orientation-gizmo" class="gizmo-canvas-host"></div>
         <span class="gizmo-caption">方位指示</span>
+        <div class="quick-view-bar">
+          <button type="button" id="btn-view-bottom" class="qv-btn" title="平滑切換看底面／回頂面（快捷鍵 V）">↕ 看底面</button>
+          <button type="button" id="btn-flip-cube" class="qv-btn" title="執行 x2 將整顆方塊上下翻轉">⇅ 翻面</button>
+          <button type="button" id="btn-view-reset" class="qv-btn" title="回到預設 U/F/R 三面視角">⌂ 正面</button>
+        </div>
       </aside>
 
       <!-- 首屏三入口（SPEC §12 第 1 輪） -->
@@ -178,11 +193,15 @@
             <button type="button" id="gp-menu-size" class="btn-ghost btn-lg">切換方塊尺寸（3→4→5）</button>
             <button type="button" id="gp-menu-formula" class="btn-ghost btn-lg">開啟／關閉公式教學</button>
             <button type="button" id="gp-menu-stats" class="btn-ghost btn-lg">成績統計與 CSV</button>
+            <button type="button" id="gp-menu-settings" class="btn-ghost btn-lg">個人化改鍵與手把檢測</button>
             <button type="button" id="gp-menu-help" class="btn-ghost btn-lg">操作說明</button>
             <button type="button" id="gp-menu-reset" class="btn-ghost btn-lg">重設方塊</button>
           </div>
         </div>
       </div>
+
+      <!-- 個人化設定與手把藍牙連線檢測彈窗（v1.2） -->
+      <div id="settings-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="個人化設定與手把檢測"></div>
 
       <!-- 成績統計與實驗數據 CSV 匯出彈窗（階段 9） -->
       <div id="stats-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="成績統計與實驗數據"></div>

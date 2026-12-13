@@ -10,6 +10,12 @@ import type {
   PlaybackSpeed,
   TeachingMode,
 } from '../core/FormulaTrainer';
+import {
+  formatDisplaySequence,
+  formatDisplayToken,
+  type NotationDisplayMode,
+  type NumericNotationMap,
+} from '../core/notationDisplay';
 import type { FaceColor } from '../core/types';
 import { computeTopFaceDiagram } from '../core/validate';
 
@@ -53,48 +59,50 @@ export function saveCompletedFormulaIds(ids: readonly string[]): void {
   }
 }
 
-/** 依 CubeState 計算的真實 setup 盤面動態產生 2D 頂面俯視辨認 SVG */
+/** 依 CubeState 計算的真實 setup 盤面動態產生 N×N（3/4/5）2D 頂面俯視辨認 SVG */
 function renderTopFaceSvg(formula: Formula): string {
   const data = computeTopFaceDiagram(formula);
-  const cell = 24;
-  const gap = 3;
-  const strip = 7;
-  const pad = 12;
+  const n = formula.size;
+  const gridSpan = 78;
+  const gap = n === 5 ? 1.8 : n === 4 ? 2.2 : 3;
+  const cell = (gridSpan - gap * (n - 1)) / n;
+  const strip = 6;
+  const pad = 10;
   const gridOrigin = pad + strip + 4;
-  const totalSize = gridOrigin * 2 + cell * 3 + gap * 2;
+  const totalSize = gridOrigin * 2 + gridSpan;
 
   const rects: string[] = [];
 
-  // 頂面 3×3 貼紙
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
+  // 頂面 N×N 貼紙
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
       const x = gridOrigin + c * (cell + gap);
       const y = gridOrigin + r * (cell + gap);
       const fill = DIAGRAM_COLOR_HEX[data.topGrid[r][c]];
       rects.push(
-        `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="${fill}" stroke="#0c111b" stroke-width="1.5"/>`,
+        `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cell.toFixed(1)}" height="${cell.toFixed(1)}" rx="3" fill="${fill}" stroke="#0c111b" stroke-width="1.2"/>`,
       );
     }
   }
 
   // 四側頂層邊條（後 B、前 F、左 L、右 R）
-  for (let i = 0; i < 3; i++) {
+  const bottomY = gridOrigin + gridSpan + 4;
+  const rightX = gridOrigin + gridSpan + 4;
+  for (let i = 0; i < n; i++) {
     const xCol = gridOrigin + i * (cell + gap);
     const yRow = gridOrigin + i * (cell + gap);
-    const bottomY = gridOrigin + 3 * cell + 2 * gap + 4;
-    const rightX = gridOrigin + 3 * cell + 2 * gap + 4;
 
     rects.push(
-      `<rect x="${xCol}" y="${pad}" width="${cell}" height="${strip}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.backRow[i]]}"/>`,
+      `<rect x="${xCol.toFixed(1)}" y="${pad}" width="${cell.toFixed(1)}" height="${strip}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.backRow[i]]}"/>`,
     );
     rects.push(
-      `<rect x="${xCol}" y="${bottomY}" width="${cell}" height="${strip}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.frontRow[i]]}"/>`,
+      `<rect x="${xCol.toFixed(1)}" y="${bottomY.toFixed(1)}" width="${cell.toFixed(1)}" height="${strip}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.frontRow[i]]}"/>`,
     );
     rects.push(
-      `<rect x="${pad}" y="${yRow}" width="${strip}" height="${cell}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.leftCol[i]]}"/>`,
+      `<rect x="${pad}" y="${yRow.toFixed(1)}" width="${strip}" height="${cell.toFixed(1)}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.leftCol[i]]}"/>`,
     );
     rects.push(
-      `<rect x="${rightX}" y="${yRow}" width="${strip}" height="${cell}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.rightCol[i]]}"/>`,
+      `<rect x="${rightX.toFixed(1)}" y="${yRow.toFixed(1)}" width="${strip}" height="${cell.toFixed(1)}" rx="2" fill="${DIAGRAM_COLOR_HEX[data.rightCol[i]]}"/>`,
     );
   }
 
@@ -112,6 +120,10 @@ export interface FormulaPanelCallbacks {
   onReplay: () => void;
   onSpeedChange: (speed: PlaybackSpeed) => void;
   onUndoMistake: () => void;
+  getNotationDisplayMode: () => NotationDisplayMode;
+  getNumericNotationMap: () => NumericNotationMap;
+  onNotationDisplayModeChange: (mode: NotationDisplayMode) => void;
+  onOpenNumericSettings: () => void;
 }
 
 /**
@@ -189,19 +201,23 @@ export class FormulaPanel {
     `;
     this.root.appendChild(header);
 
-    // 2. 分級頁籤（L1 / L2）
+    // 2. 四級分級頁籤（L1 初階 / L2 中階 / L3 高階 / L4 超高階）
     const tabs = document.createElement('div');
-    tabs.className = 'fp-tabs';
-    for (const level of ['L1', 'L2'] as const) {
+    tabs.className = 'fp-tabs fp-tabs-4';
+    const levelLabels: Record<FormulaLevel, string> = {
+      L1: '初階',
+      L2: '中階',
+      L3: '高階',
+      L4: '超高',
+    };
+    for (const level of ['L1', 'L2', 'L3', 'L4'] as const) {
       const list = getFormulasByLevel(level);
       const done = list.filter((f) => this.trainer.isCompleted(f.id)).length;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = level === this.activeLevel ? 'fp-tab is-active' : 'fp-tab';
-      btn.textContent =
-        level === 'L1'
-          ? `L1 層先法 (${done}/${list.length})`
-          : `L2 4LLL (${done}/${list.length})`;
+      btn.textContent = `${levelLabels[level]} ${done}/${list.length}`;
+      btn.title = `${level}（共 ${list.length} 條）`;
       btn.addEventListener('click', () => {
         btn.blur();
         this.activeLevel = level;
@@ -210,6 +226,32 @@ export class FormulaPanel {
       tabs.appendChild(btn);
     }
     this.root.appendChild(tabs);
+
+    // 2.5 記號顯示模式快切列（WCA 英文 / 中文白話 / 自訂數字口訣）
+    const displayMode = this.callbacks.getNotationDisplayMode();
+    const numericMap = this.callbacks.getNumericNotationMap();
+    const notationRow = document.createElement('div');
+    notationRow.className = 'fp-notation-row';
+    const nDefs: ReadonlyArray<{ id: NotationDisplayMode; label: string }> = [
+      { id: 'wca', label: '英文' },
+      { id: 'chinese', label: '中文方向' },
+      { id: 'numeric', label: '數字口訣' },
+    ];
+    for (const def of nDefs) {
+      notationRow.appendChild(
+        this.makeBtn(
+          def.label,
+          def.id === displayMode ? 'fp-speed-btn is-active' : 'fp-speed-btn',
+          () => this.callbacks.onNotationDisplayModeChange(def.id),
+        ),
+      );
+    }
+    notationRow.appendChild(
+      this.makeBtn('自訂數字', 'fp-speed-btn fp-edit-num-btn', () =>
+        this.callbacks.onOpenNumericSettings(),
+      ),
+    );
+    this.root.appendChild(notationRow);
 
     // 3. 選定公式之互動教學與播放器區
     if (currentFormula) {
@@ -234,14 +276,17 @@ export class FormulaPanel {
         .filter(Boolean)
         .join(' ');
 
+      const displayMoves = formatDisplaySequence(formula.moves, displayMode, numericMap);
+      const sizeTag = formula.size > 3 ? `<span class="fp-size-tag">${formula.size}×${formula.size}</span>` : '';
       item.innerHTML = `
         <span class="fp-check" aria-hidden="true">${done ? '✓' : idx + 1}</span>
         <span class="fp-item-body">
           <span class="fp-item-top">
             <strong>${formula.name}</strong>
+            ${sizeTag}
             ${isRecommended ? '<span class="fp-next-tag">建議下一條</span>' : ''}
           </span>
-          <span class="fp-item-meta">${formula.category} · <code class="tabular-nums">${formula.moves}</code></span>
+          <span class="fp-item-meta">${formula.category} · <code class="tabular-nums">${displayMoves}</code></span>
         </span>
       `;
       item.addEventListener('click', () => {
@@ -324,6 +369,10 @@ export class FormulaPanel {
     modeRow.append(demoBtn, followBtn, setupBtn);
     card.appendChild(modeRow);
 
+    const displayMode = this.callbacks.getNotationDisplayMode();
+    const numericMap = this.callbacks.getNumericNotationMap();
+    const fmt = (tok: string): string => formatDisplayToken(tok, displayMode, numericMap);
+
     // 步驟條高亮
     const stepStrip = document.createElement('div');
     stepStrip.className = 'fp-steps';
@@ -336,7 +385,10 @@ export class FormulaPanel {
             ? 'fp-step is-current'
             : 'fp-step';
       chip.className = cls;
-      chip.textContent = step.notation;
+      chip.textContent = fmt(step.notation);
+      if (displayMode !== 'wca') {
+        chip.title = `WCA 記號：${step.notation}`;
+      }
       stepStrip.appendChild(chip);
     });
     card.appendChild(stepStrip);
@@ -397,7 +449,7 @@ export class FormulaPanel {
         followBox.classList.add('is-error');
         const msg = document.createElement('p');
         msg.className = 'fp-follow-msg';
-        msg.textContent = `應為 ${mistake.expectedNotation}，你轉了 ${mistake.actualNotation}`;
+        msg.textContent = `應為 ${fmt(mistake.expectedNotation)}，你轉了 ${fmt(mistake.actualNotation)}`;
         followBox.appendChild(msg);
 
         const actions = document.createElement('div');
@@ -444,7 +496,7 @@ export class FormulaPanel {
         if (this.followMessage) {
           msg.textContent = this.followMessage;
         } else if (expectedNext) {
-          msg.innerHTML = `請用手轉或鍵盤執行：<strong>${expectedNext.notation}</strong>（整顆 y 旋轉不判錯）`;
+          msg.innerHTML = `請用手轉或鍵盤執行：<strong>${fmt(expectedNext.notation)}</strong>（整顆 y 旋轉不判錯）`;
         }
         followBox.appendChild(msg);
       }

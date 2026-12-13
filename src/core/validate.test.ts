@@ -8,16 +8,18 @@ import {
 } from './validate';
 
 describe('formulas 公式庫與 validate.ts 正確性驗證', () => {
-  it('L1 共 8 條、L2 4LLL 共 16 條，合計 24 條且 ID 互不重複', () => {
+  it('L1=8、L2=16、L3=35（含完整 21 PLL）、L4=5（4×4/5×5），合計 64 條且 ID 互不重複', () => {
     expect(getFormulasByLevel('L1')).toHaveLength(8);
     expect(getFormulasByLevel('L2')).toHaveLength(16);
-    expect(FORMULAS).toHaveLength(24);
+    expect(getFormulasByLevel('L3')).toHaveLength(35);
+    expect(getFormulasByLevel('L4')).toHaveLength(5);
+    expect(FORMULAS).toHaveLength(64);
 
     const uniqueIds = new Set(FORMULAS.map((f) => f.id));
     expect(uniqueIds.size).toBe(FORMULAS.length);
   });
 
-  it('公式庫全部 24 條公式皆通過 validateFormula 嚴格群論與效果驗證', () => {
+  it('公式庫全部 64 條公式皆通過 validateFormula 嚴格群論與效果驗證', () => {
     const results = validateAllFormulas(FORMULAS);
     const failed = results.filter((r) => !r.valid);
 
@@ -65,9 +67,9 @@ describe('formulas 公式庫與 validate.ts 正確性驗證', () => {
       expect(targets.length).toBeGreaterThan(0);
 
       const diagram = computeTopFaceDiagram(formula);
-      expect(diagram.topGrid).toHaveLength(3);
-      expect(diagram.topGrid[0]).toHaveLength(3);
-      expect(diagram.frontRow).toHaveLength(3);
+      expect(diagram.topGrid).toHaveLength(formula.size);
+      expect(diagram.topGrid[0]).toHaveLength(formula.size);
+      expect(diagram.frontRow).toHaveLength(formula.size);
     }
 
     // 額外確認 2-look OLL 十字三條：Line / L 各自翻 2 條邊、Dot 必翻全部 4 條邊

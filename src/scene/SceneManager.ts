@@ -55,6 +55,12 @@ export class SceneManager {
   private readonly frameCallbacks = new Set<(now: number) => void>();
   private readonly scratchOffset = new THREE.Vector3();
   private readonly scratchSpherical = new THREE.Spherical();
+  private cameraTween: {
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    startTime: number;
+    durationMs: number;
+  } | null = null;
   private rafId: number | null = null;
 
   constructor(container: HTMLElement) {
@@ -93,6 +99,7 @@ export class SceneManager {
     this.controls.maxDistance = 14;
     this.controls.rotateSpeed = 0.85;
     this.controls.zoomSpeed = 0.9;
+    this.controls.addEventListener('start', this.handleControlsStart);
 
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
 
@@ -168,13 +175,34 @@ export class SceneManager {
     this.camera.lookAt(this.controls.target);
   }
 
-  /** 將相機重設回預設 U/F/R 三面視角（供手把 L3 按下使用） */
+  /** 平滑飛向指定相機位置（ease-out cubic）；使用者手動拖曳時自動中止不搶控制權 */
+  public animateCameraTo(targetPos: THREE.Vector3, durationMs = 260): void {
+    this.cameraTween = {
+      startPos: this.camera.position.clone(),
+      endPos: targetPos.clone(),
+      startTime: performance.now(),
+      durationMs,
+    };
+  }
+
+  /** 一鍵切換俯視（U/F/R）與仰視底面（D/F/R），回傳是否正處於看底面視角 */
+  public toggleBottomView(): boolean {
+    const goingBottom = this.camera.position.y >= -0.2;
+    const radius = this.camera.position.length() || 8.3;
+    const baseDir = new THREE.Vector3(4.9, goingBottom ? -4.2 : 4.0, 5.4).normalize();
+    this.animateCameraTo(baseDir.multiplyScalar(radius), 260);
+    return goingBottom;
+  }
+
+  /** 將相機平滑重設回預設 U/F/R 三面視角（供按鈕與手把 L3 使用） */
   public resetCameraView(): void {
     this.controls.target.set(0, 0, 0);
-    this.camera.position.set(4.9, 4.0, 5.4);
-    this.camera.lookAt(0, 0, 0);
-    this.controls.update();
+    this.animateCameraTo(new THREE.Vector3(4.9, 4.0, 5.4), 240);
   }
+
+  private readonly handleControlsStart = (): void => {
+    this.cameraTween = null;
+  };
 
   public onFrame(callback: (now: number) => void): void {
     this.frameCallbacks.add(callback);
@@ -184,6 +212,27 @@ export class SceneManager {
     if (this.rafId !== null) return;
     const tick = (now: number): void => {
       this.rafId = requestAnimationFrame(tick);
+      if (this.cameraTween) {
+        const elapsed = Math.max(0, now - this.cameraTween.startTime);
+        const t = Math.min(1, elapsed / this.cameraTween.durationMs);
+        const eased = 1 - Math.pow(1 - t, 3);
+        // 沿球面維持距離平滑插值，避免直線穿過方塊中心
+        const curRadius = THREE.MathUtils.lerp(
+          this.cameraTween.startPos.length(),
+          this.cameraTween.endPos.length(),
+          eased,
+        );
+        this.camera.position
+          .copy(this.cameraTween.startPos)
+          .lerp(this.cameraTween.endPos, eased)
+          .normalize()
+          .multiplyScalar(curRadius);
+        this.camera.lookAt(this.controls.target);
+        if (t >= 1) {
+          this.camera.position.copy(this.cameraTween.endPos);
+          this.cameraTween = null;
+        }
+      }
       this.controls.update();
       for (const cb of this.frameCallbacks) {
         cb(now);
@@ -211,6 +260,7 @@ export class SceneManager {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    this.controls.removeEventListener('start', this.handleControlsStart);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.controls.dispose();
     this.shadowGeometry.dispose();

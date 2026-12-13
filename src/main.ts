@@ -3,8 +3,15 @@ import { CubeState, layerIndexFromCoord } from './core/CubeState';
 import { FORMULAS, type Formula } from './core/formulas';
 import { FormulaTrainer, type PlaybackSpeed, type TeachingMode } from './core/FormulaTrainer';
 import { GameSession, type InputSource, type SolveSummary } from './core/GameSession';
+import type { CustomGamepadBindings, CustomKeyboardBindings } from './core/KeyBindings';
 import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
+import { parseMoveToken } from './core/notation';
+import {
+  formatDisplayToken,
+  type NotationDisplayMode,
+  type NumericNotationMap,
+} from './core/notationDisplay';
 import { generateScramble } from './core/scrambler';
 import {
   computeAoN,
@@ -36,6 +43,18 @@ import {
   saveColorblindMode,
   saveKeyboardMode,
 } from './ui/HudController';
+import { NetView, loadSavedNetVisible, saveNetVisible } from './ui/NetView';
+import {
+  SettingsModal,
+  loadCustomGamepadBindings,
+  loadCustomKeyboardBindings,
+  loadNotationDisplayMode,
+  loadNumericNotationMap,
+  saveCustomGamepadBindings,
+  saveCustomKeyboardBindings,
+  saveNotationDisplayMode,
+  saveNumericNotationMap,
+} from './ui/SettingsModal';
 import {
   StatsModal,
   loadStoredTrials,
@@ -83,6 +102,9 @@ function bootstrap(): void {
   const gizmoContainer = document.getElementById('orientation-gizmo');
   const formulaPanelRoot = document.getElementById('formula-panel');
   const statsModalRoot = document.getElementById('stats-modal');
+  const settingsModalRoot = document.getElementById('settings-modal');
+  const netCardRoot = document.getElementById('net-card');
+  const netSvgHost = document.getElementById('net-svg-host');
   const celebrationCanvas = document.getElementById('celebration-canvas') as HTMLCanvasElement | null;
 
   if (
@@ -91,6 +113,9 @@ function bootstrap(): void {
     !gizmoContainer ||
     !formulaPanelRoot ||
     !statsModalRoot ||
+    !settingsModalRoot ||
+    !netCardRoot ||
+    !netSvgHost ||
     !celebrationCanvas
   ) {
     throw new Error('找不到必要的畫面容器元素');
@@ -109,14 +134,21 @@ function bootstrap(): void {
   const gameSession = new GameSession(3);
   const moveHistory = new MoveHistory();
   const celebrationEffect = new CelebrationEffect(celebrationCanvas);
+  const netView = new NetView(netCardRoot, netSvgHost);
   let trialRecords: TrialRecord[] = loadStoredTrials();
   let colorblindMode = loadSavedColorblindMode();
   let celebrationEnabled = loadSavedCelebrationEnabled();
+  let customKbBindings: CustomKeyboardBindings = loadCustomKeyboardBindings();
+  let customGpBindings: CustomGamepadBindings = loadCustomGamepadBindings();
+  let notationDisplayMode: NotationDisplayMode = loadNotationDisplayMode();
+  let numericNotationMap: NumericNotationMap = loadNumericNotationMap();
 
   let freeCubeState = new CubeState(3);
   let activeCubeState: CubeState = freeCubeState;
   let rubiksMesh = new RubiksMesh(activeCubeState);
   rubiksMesh.setColorblindMode(colorblindMode);
+  netView.setColorblind(colorblindMode);
+  netView.setVisible(loadSavedNetVisible(), activeCubeState);
   sceneManager.add(rubiksMesh.group);
 
   let teachingActive = false;
@@ -132,6 +164,8 @@ function bootstrap(): void {
   let formulaPanel: FormulaPanel;
   // eslint-disable-next-line prefer-const
   let statsModal: StatsModal;
+  // eslint-disable-next-line prefer-const
+  let settingsModal: SettingsModal;
   // eslint-disable-next-line prefer-const
   let dragController: DragController;
   // eslint-disable-next-line prefer-const
@@ -174,8 +208,11 @@ function bootstrap(): void {
   };
 
   const syncHistoryHud = (isSolved: boolean): void => {
+    const displayTokens = moveHistory
+      .getPlayerNotations()
+      .map((tok) => formatDisplayToken(tok, notationDisplayMode, numericNotationMap));
     hud.syncHistory(
-      moveHistory.getPlayerNotations(),
+      displayTokens,
       isSolved,
       moveHistory.canUndo,
       moveHistory.canRedo,
@@ -207,6 +244,7 @@ function bootstrap(): void {
       onMoveSettled: (_command, currentState, flushing) => {
         if (!flushing) {
           rubiksMesh.syncFromState(currentState);
+          netView.render(currentState);
         }
         if (gameSession.getPhase() === 'SCRAMBLING') {
           return;
@@ -239,6 +277,7 @@ function bootstrap(): void {
       },
       onQueueDrained: (currentState) => {
         rubiksMesh.syncFromState(currentState);
+        netView.render(currentState);
         if (gameSession.getPhase() === 'SCRAMBLING') {
           gameSession.finishScramble();
           syncHistoryHud(currentState.isSolved());
@@ -257,6 +296,7 @@ function bootstrap(): void {
       },
       onMoveSettled: (_command, currentState) => {
         rubiksMesh.syncFromState(currentState);
+        netView.render(currentState);
         updateTeachingHighlights();
         formulaPanel.render();
 
@@ -292,6 +332,7 @@ function bootstrap(): void {
       rubiksMesh.finishActiveAnimationImmediately();
       rubiksMesh.syncFromState(state);
     }
+    netView.render(state);
   };
 
   // ==================== 教學模式控制邏輯 ====================
@@ -477,6 +518,7 @@ function bootstrap(): void {
     freeCubeState.reset();
     rubiksMesh.finishActiveAnimationImmediately();
     rubiksMesh.syncFromState(freeCubeState);
+    netView.render(freeCubeState);
 
     gameSession.reset(freeCubeState.size);
     syncHistoryHud(true);
@@ -628,8 +670,9 @@ function bootstrap(): void {
   };
 
   const handleToggleKeyboardMode = (): void => {
+    const cur = keyboardMapper.getMode();
     const nextMode: KeyboardMode =
-      keyboardMapper.getMode() === 'notation' ? 'speed' : 'notation';
+      cur === 'notation' ? 'speed' : cur === 'speed' ? 'custom' : 'notation';
     keyboardMapper.setMode(nextMode);
     saveKeyboardMode(nextMode);
     hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
@@ -639,10 +682,38 @@ function bootstrap(): void {
     colorblindMode = !colorblindMode;
     saveColorblindMode(colorblindMode);
     rubiksMesh.setColorblindMode(colorblindMode);
+    netView.setColorblind(colorblindMode, activeCubeState);
     hud.syncColorblindButton(colorblindMode);
   };
 
-  // 3. 初始化 HUD、成績統計彈窗與左側公式教學面板
+  const handleToggleNet = (): void => {
+    const next = !netView.isVisible();
+    saveNetVisible(next);
+    netView.setVisible(next, activeCubeState);
+    hud.syncNetButton(next);
+  };
+
+  const handleToggleBottomView = (): void => {
+    const viewingBottom = sceneManager.toggleBottomView();
+    hud.syncBottomViewButton(viewingBottom);
+  };
+
+  const handleFlipCubeUpsideDown = (): void => {
+    if (teachingActive) {
+      // 教學模式不更動公式擺盤朝向，改為平滑翻看底面視角
+      handleToggleBottomView();
+      return;
+    }
+    if (!canPlayerTurnCube() || dragController.isDragging) return;
+    handlePlayerMove(parseMoveToken('x2', freeCubeState.size), 'mouse');
+  };
+
+  const handleResetCameraView = (): void => {
+    sceneManager.resetCameraView();
+    hud.syncBottomViewButton(false);
+  };
+
+  // 3. 初始化 HUD、成績統計彈窗、個人化設定彈窗與左側公式教學面板
   hud = new HudController({
     onSelectSize: handleSelectSize,
     onCycleSize: () => {
@@ -651,13 +722,58 @@ function bootstrap(): void {
     },
     onScrambleClick: handleScrambleAction,
     onFormulaClick: handleToggleFormulaMode,
+    onToggleNet: handleToggleNet,
     onStatsClick: () => statsModal.open(freeCubeState.size),
+    onSettingsClick: () => settingsModal.open('gamepad-diag'),
     onToggleColorblind: handleToggleColorblind,
     onUndoClick: handleUndo,
     onRedoClick: handleRedo,
     onResetClick: handleResetAction,
     onResumeClick: handleTogglePause,
     onToggleKeyboardMode: handleToggleKeyboardMode,
+    onToggleBottomView: handleToggleBottomView,
+    onFlipCubeUpsideDown: handleFlipCubeUpsideDown,
+    onResetCameraView: handleResetCameraView,
+  });
+
+  settingsModal = new SettingsModal(settingsModalRoot, {
+    getKeyboardMode: () => keyboardMapper.getMode(),
+    onKeyboardModeChange: (mode) => {
+      keyboardMapper.setMode(mode);
+      saveKeyboardMode(mode);
+      hud.syncKeyboardStatus(mode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+    },
+    getKeyboardBindings: () => customKbBindings,
+    onKeyboardBindingsChange: (bindings) => {
+      customKbBindings = bindings;
+      saveCustomKeyboardBindings(bindings);
+      keyboardMapper.setCustomBindings(bindings);
+    },
+    setKeyboardSuspended: (s) => keyboardMapper.setSuspended(s),
+    getGamepadBindings: () => customGpBindings,
+    onGamepadBindingsChange: (bindings) => {
+      customGpBindings = bindings;
+      saveCustomGamepadBindings(bindings);
+      gamepadController.setCustomBindings(bindings);
+    },
+    setGamepadCapture: (cb) => gamepadController.setButtonCapture(cb),
+    getGamepadDiagnostics: () => gamepadController.getDiagnosticSnapshot(),
+    onTestRumble: () => gamepadController.vibrate('solved'),
+    getNotationDisplayMode: () => notationDisplayMode,
+    onNotationDisplayModeChange: (mode) => {
+      notationDisplayMode = mode;
+      saveNotationDisplayMode(mode);
+      syncHistoryHud(freeCubeState.isSolved());
+      formulaPanel.render();
+    },
+    getNumericNotationMap: () => numericNotationMap,
+    onNumericNotationMapChange: (map) => {
+      numericNotationMap = map;
+      saveNumericNotationMap(map);
+      syncHistoryHud(freeCubeState.isSolved());
+      formulaPanel.render();
+    },
+    onClose: () => {},
   });
 
   statsModal = new StatsModal(statsModalRoot, {
@@ -753,6 +869,15 @@ function bootstrap(): void {
       formulaPanel.render();
       activeQueue.enqueue(undo, { durationMs: 140 });
     },
+    getNotationDisplayMode: () => notationDisplayMode,
+    getNumericNotationMap: () => numericNotationMap,
+    onNotationDisplayModeChange: (mode) => {
+      notationDisplayMode = mode;
+      saveNotationDisplayMode(mode);
+      syncHistoryHud(freeCubeState.isSolved());
+      formulaPanel.render();
+    },
+    onOpenNumericSettings: () => settingsModal.open('notation'),
   });
 
   // 4. 滑鼠拖曳貼紙轉層（自動跟隨目前 activeCubeState 與 activeQueue）
@@ -775,10 +900,15 @@ function bootstrap(): void {
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
     onRedo: handleRedo,
+    onToggleBottomView: handleToggleBottomView,
     onLayerDepthChange: (depth) => {
       hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, activeCubeState.size);
     },
     onEscape: () => {
+      if (settingsModal.isOpen()) {
+        settingsModal.close();
+        return;
+      }
       if (hud.closeTopModalOnEscape()) return;
       if (teachingActive) {
         exitTeachingMode();
@@ -787,6 +917,7 @@ function bootstrap(): void {
       handleTogglePause();
     },
     initialMode: initialKbMode,
+    customBindings: customKbBindings,
   });
   keyboardMapper.attach();
 
@@ -805,8 +936,14 @@ function bootstrap(): void {
       }
     },
     onZoom: (dDist) => sceneManager.zoomBy(dDist),
-    onResetCamera: () => sceneManager.resetCameraView(),
+    onResetCamera: handleResetCameraView,
+    onFlipBottomView: handleToggleBottomView,
+    customBindings: customGpBindings,
     onToggleMenu: () => {
+      if (settingsModal.isOpen()) {
+        settingsModal.close();
+        return;
+      }
       if (hud.closeTopModalOnEscape()) return;
       if (!teachingActive && gameSession.getPhase() === 'PAUSED') {
         handleTogglePause();
@@ -821,6 +958,10 @@ function bootstrap(): void {
     onMenuNavigate: (dir) => hud.navigateActiveMenu(dir),
     onMenuConfirm: () => hud.confirmActiveMenu(),
     onMenuBack: () => {
+      if (settingsModal.isOpen()) {
+        settingsModal.close();
+        return;
+      }
       if (hud.closeTopModalOnEscape()) return;
       if (!teachingActive && gameSession.getPhase() === 'PAUSED') {
         handleTogglePause();
@@ -835,6 +976,7 @@ function bootstrap(): void {
   gamepadController.attach();
 
   hud.syncColorblindButton(colorblindMode);
+  hud.syncNetButton(netView.isVisible());
   hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
@@ -842,6 +984,7 @@ function bootstrap(): void {
   // 7. 主渲染迴圈
   sceneManager.onFrame((now) => {
     gamepadController.poll(now);
+    settingsModal.updateLiveDiagnostics();
     rubiksMesh.updateAnimation(now);
     gizmo.syncWithCamera(sceneManager.camera);
     if (!teachingActive && gameSession.getPhase() === 'SOLVING') {

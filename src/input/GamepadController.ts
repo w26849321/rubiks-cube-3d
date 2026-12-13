@@ -1,3 +1,8 @@
+import {
+  DEFAULT_CUSTOM_GAMEPAD_BINDINGS,
+  type CustomGamepadBindings,
+  type GamepadButtonId,
+} from '../core/KeyBindings';
 import { parseMoveToken } from '../core/notation';
 import type { CubeSize, Face, MoveCommand } from '../core/types';
 
@@ -10,24 +15,20 @@ const TRIGGER_THRESHOLD = 0.35;
 export type GamepadMode = 'game' | 'menu';
 export type RumbleKind = 'snap' | 'solved' | 'error';
 
-export type LogicalButton =
-  | 'cross'
-  | 'circle'
-  | 'square'
-  | 'triangle'
-  | 'l1'
-  | 'r1'
-  | 'l2'
-  | 'r2'
-  | 'create'
-  | 'options'
-  | 'l3'
-  | 'r3'
-  | 'dpadUp'
-  | 'dpadDown'
-  | 'dpadLeft'
-  | 'dpadRight'
-  | 'touchpad';
+export type LogicalButton = GamepadButtonId;
+
+/** 手把藍牙／有線即時檢測診斷快照（供設定面板即時顯示連線狀態與按鍵亮燈） */
+export interface GamepadDiagnosticSnapshot {
+  connected: boolean;
+  rawId: string;
+  mapping: string;
+  usedSonyRawRemap: boolean;
+  hasVibration: boolean;
+  pressedButtons: LogicalButton[];
+  rawPressedIndices: number[];
+  leftStick: [number, number];
+  rightStick: [number, number];
+}
 
 export interface NormalizedGamepadState {
   buttons: Record<LogicalButton, boolean>;
@@ -243,16 +244,6 @@ export function buildGamepadFaceMove(
   return parseMoveToken(token, size);
 }
 
-/** 手把面轉按鍵對照表（SPEC §8：△=U ✕=D □=L ○=R R1=F L1=B） */
-const FACE_BUTTON_MAP: ReadonlyArray<readonly [LogicalButton, Face]> = [
-  ['triangle', 'U'],
-  ['cross', 'D'],
-  ['square', 'L'],
-  ['circle', 'R'],
-  ['r1', 'F'],
-  ['l1', 'B'],
-];
-
 interface RepeatTracker {
   holdStartMs: number;
   lastFireMs: number;
@@ -272,12 +263,14 @@ export interface GamepadControllerOptions {
   onOrbit: (deltaAzimuth: number, deltaPolar: number) => void;
   onZoom: (deltaDistance: number) => void;
   onResetCamera: () => void;
+  onFlipBottomView?: () => void;
   onToggleMenu: () => void;
   onMenuNavigate: (direction: 'prev' | 'next') => void;
   onMenuConfirm: () => void;
   onMenuBack: () => void;
   onStatusChange?: (status: GamepadStatusSnapshot) => void;
   onDisconnected?: (name: string) => void;
+  customBindings?: CustomGamepadBindings;
 }
 
 /**
@@ -296,10 +289,63 @@ export class GamepadController {
   private lastPollMs: number | null = null;
   private prevButtons: Partial<Record<LogicalButton, boolean>> = {};
   private repeatTrackers = new Map<LogicalButton, RepeatTracker>();
+  private customBindings: CustomGamepadBindings;
+  private buttonCaptureCallback: ((btn: LogicalButton) => void) | null = null;
   private attached = false;
 
   constructor(options: GamepadControllerOptions) {
     this.options = options;
+    this.customBindings = options.customBindings
+      ? { ...options.customBindings }
+      : { ...DEFAULT_CUSTOM_GAMEPAD_BINDINGS };
+  }
+
+  public setCustomBindings(bindings: CustomGamepadBindings): void {
+    this.customBindings = { ...bindings };
+  }
+
+  /** 設定面板錄製手把新按鍵時，攔截下一次剛按下的邏輯按鍵 */
+  public setButtonCapture(callback: ((btn: LogicalButton) => void) | null): void {
+    this.buttonCaptureCallback = callback;
+  }
+
+  /** 取得即時藍牙／有線手把連線與按鍵亮燈診斷快照 */
+  public getDiagnosticSnapshot(): GamepadDiagnosticSnapshot {
+    const gp = this.getActiveGamepad();
+    if (!gp || !gp.connected) {
+      return {
+        connected: false,
+        rawId: '',
+        mapping: '',
+        usedSonyRawRemap: false,
+        hasVibration: false,
+        pressedButtons: [],
+        rawPressedIndices: [],
+        leftStick: [0, 0],
+        rightStick: [0, 0],
+      };
+    }
+
+    const norm = normalizeDualSenseState(gp);
+    const pressedButtons = (Object.keys(norm.buttons) as LogicalButton[]).filter(
+      (k) => norm.buttons[k],
+    );
+    const rawPressedIndices: number[] = [];
+    gp.buttons.forEach((btn, idx) => {
+      if (btn.pressed || btn.value >= 0.35) rawPressedIndices.push(idx);
+    });
+
+    return {
+      connected: true,
+      rawId: gp.id,
+      mapping: gp.mapping || 'raw (non-standard)',
+      usedSonyRawRemap: norm.usedSonyRawRemap,
+      hasVibration: Boolean(gp.vibrationActuator?.playEffect),
+      pressedButtons,
+      rawPressedIndices,
+      leftStick: [norm.leftStickX, norm.leftStickY],
+      rightStick: [norm.rightStickX, norm.rightStickY],
+    };
   }
 
   public attach(): void {
@@ -401,6 +447,21 @@ export class GamepadController {
       this.emitStatus();
     }
 
+    // 若正在設定視窗錄製自訂手把按鍵，攔截下一個剛按下的按鈕並回傳給設定視窗
+    if (this.buttonCaptureCallback) {
+      for (const btn of Object.keys(state.buttons) as LogicalButton[]) {
+        if (this.isRisingEdge(btn, state.buttons[btn])) {
+          const cb = this.buttonCaptureCallback;
+          this.buttonCaptureCallback = null;
+          this.savePreviousButtons(state.buttons);
+          cb(btn);
+          return;
+        }
+      }
+      this.savePreviousButtons(state.buttons);
+      return;
+    }
+
     const currentMode: GamepadMode = this.options.isMenuActive() ? 'menu' : 'game';
     if (currentMode !== this.lastMode) {
       this.lastMode = currentMode;
@@ -466,16 +527,22 @@ export class GamepadController {
       this.options.onZoom(state.rightStickY * zoomSpeed * dtSec);
     }
 
-    if (this.isRisingEdge('l3', b.l3)) {
+    const cb = this.customBindings;
+
+    if (this.isRisingEdge(cb.resetCamera, b[cb.resetCamera])) {
       this.options.onResetCamera();
     }
 
-    // 2. 系統功能鍵：Create 打亂、Touchpad 按下 Undo
-    if (this.isRisingEdge('create', b.create)) {
+    if (this.isRisingEdge(cb.flipBottom, b[cb.flipBottom])) {
+      this.options.onFlipBottomView?.();
+    }
+
+    // 2. 系統功能鍵：Create 打亂、Touchpad 按下 Undo（支援自訂）
+    if (this.isRisingEdge(cb.scramble, b[cb.scramble])) {
       this.options.onScramble();
     }
 
-    if (this.isRisingEdge('touchpad', b.touchpad)) {
+    if (this.isRisingEdge(cb.undo, b[cb.undo])) {
       this.options.onUndo();
     }
 
@@ -501,11 +568,21 @@ export class GamepadController {
       this.options.onMove(parseMoveToken('y', size));
     }
 
-    // 5. 六個面轉鍵（△=U ✕=D □=L ○=R R1=F L1=B；L2=逆時針、R2=180°）
+    // 5. 六個面轉鍵（依自訂綁定表對應 U/D/L/R/F/B，搭配逆時針與 180° 修飾鍵）
     const activePreset = presets[this.layerPresetIndex] ?? presets[0];
-    for (const [btnKey, face] of FACE_BUTTON_MAP) {
+    const customFaceMap: ReadonlyArray<readonly [LogicalButton, Face]> = [
+      [cb.faceU, 'U'],
+      [cb.faceD, 'D'],
+      [cb.faceL, 'L'],
+      [cb.faceR, 'R'],
+      [cb.faceF, 'F'],
+      [cb.faceB, 'B'],
+    ];
+    const ccwHeld = b[cb.modCcw];
+    const doubleHeld = b[cb.modDouble];
+    for (const [btnKey, face] of customFaceMap) {
       if (this.shouldFireRepeatable(btnKey, b[btnKey], nowMs, false)) {
-        const cmd = buildGamepadFaceMove(face, size, activePreset, b.l2, b.r2);
+        const cmd = buildGamepadFaceMove(face, size, activePreset, ccwHeld, doubleHeld);
         this.options.onMove(cmd);
       }
     }

@@ -31,7 +31,9 @@ function safeWriteFlag(key: string, value: string): void {
 
 /** 讀取使用者上次儲存之鍵盤模式（損壞時安全退回記號模式） */
 export function loadSavedKeyboardMode(): KeyboardMode {
-  return safeReadString(KB_MODE_STORAGE_KEY) === 'speed' ? 'speed' : 'notation';
+  const raw = safeReadString(KB_MODE_STORAGE_KEY);
+  if (raw === 'speed' || raw === 'custom') return raw;
+  return 'notation';
 }
 
 export function saveKeyboardMode(mode: KeyboardMode): void {
@@ -73,13 +75,18 @@ export interface HudCallbacks {
   onCycleSize: () => void;
   onScrambleClick: () => void;
   onFormulaClick: () => void;
+  onToggleNet: () => void;
   onStatsClick: () => void;
+  onSettingsClick: () => void;
   onToggleColorblind: () => void;
   onUndoClick: () => void;
   onRedoClick: () => void;
   onResetClick: () => void;
   onResumeClick: () => void;
   onToggleKeyboardMode: () => void;
+  onToggleBottomView: () => void;
+  onFlipCubeUpsideDown: () => void;
+  onResetCameraView: () => void;
 }
 
 /**
@@ -96,12 +103,17 @@ export class HudController {
   private readonly moveCountEl: HTMLElement;
   private readonly scrambleBtn: HTMLButtonElement;
   private readonly formulaBtn: HTMLButtonElement;
+  private readonly netBtn: HTMLButtonElement;
   private readonly statsBtn: HTMLButtonElement;
+  private readonly settingsBtn: HTMLButtonElement;
   private readonly colorblindBtn: HTMLButtonElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly helpBtn: HTMLButtonElement;
+  private readonly viewBottomBtn: HTMLButtonElement;
+  private readonly flipCubeBtn: HTMLButtonElement;
+  private readonly viewResetBtn: HTMLButtonElement;
   private readonly kbModeBtn: HTMLButtonElement;
   private readonly layerDepthBadgeEl: HTMLElement;
   private readonly gamepadStatusEl: HTMLElement;
@@ -148,9 +160,11 @@ export class HudController {
   private readonly gpMenuSizeBtn: HTMLButtonElement;
   private readonly gpMenuFormulaBtn: HTMLButtonElement;
   private readonly gpMenuStatsBtn: HTMLButtonElement;
+  private readonly gpMenuSettingsBtn: HTMLButtonElement;
   private readonly gpMenuHelpBtn: HTMLButtonElement;
   private readonly gpMenuResetBtn: HTMLButtonElement;
 
+  private readonly settingsModalBackdrop: HTMLElement;
   private readonly statsModalBackdrop: HTMLElement;
   private readonly helpModal: HTMLElement;
   private readonly helpCloseBtn: HTMLButtonElement;
@@ -168,12 +182,17 @@ export class HudController {
     this.moveCountEl = this.requireEl('hud-moves');
     this.scrambleBtn = this.requireEl<HTMLButtonElement>('btn-scramble');
     this.formulaBtn = this.requireEl<HTMLButtonElement>('btn-formula');
+    this.netBtn = this.requireEl<HTMLButtonElement>('btn-net');
     this.statsBtn = this.requireEl<HTMLButtonElement>('btn-stats');
+    this.settingsBtn = this.requireEl<HTMLButtonElement>('btn-settings');
     this.colorblindBtn = this.requireEl<HTMLButtonElement>('btn-colorblind');
     this.undoBtn = this.requireEl<HTMLButtonElement>('btn-undo');
     this.redoBtn = this.requireEl<HTMLButtonElement>('btn-redo');
     this.resetBtn = this.requireEl<HTMLButtonElement>('btn-reset');
     this.helpBtn = this.requireEl<HTMLButtonElement>('btn-help');
+    this.viewBottomBtn = this.requireEl<HTMLButtonElement>('btn-view-bottom');
+    this.flipCubeBtn = this.requireEl<HTMLButtonElement>('btn-flip-cube');
+    this.viewResetBtn = this.requireEl<HTMLButtonElement>('btn-view-reset');
     this.kbModeBtn = this.requireEl<HTMLButtonElement>('btn-kb-mode');
     this.layerDepthBadgeEl = this.requireEl('layer-depth-badge');
     this.gamepadStatusEl = this.requireEl('gamepad-status');
@@ -219,9 +238,11 @@ export class HudController {
     this.gpMenuSizeBtn = this.requireEl<HTMLButtonElement>('gp-menu-size');
     this.gpMenuFormulaBtn = this.requireEl<HTMLButtonElement>('gp-menu-formula');
     this.gpMenuStatsBtn = this.requireEl<HTMLButtonElement>('gp-menu-stats');
+    this.gpMenuSettingsBtn = this.requireEl<HTMLButtonElement>('gp-menu-settings');
     this.gpMenuHelpBtn = this.requireEl<HTMLButtonElement>('gp-menu-help');
     this.gpMenuResetBtn = this.requireEl<HTMLButtonElement>('gp-menu-reset');
 
+    this.settingsModalBackdrop = this.requireEl('settings-modal');
     this.statsModalBackdrop = this.requireEl('stats-modal');
     this.helpModal = this.requireEl('help-modal');
     this.helpCloseBtn = this.requireEl<HTMLButtonElement>('help-close');
@@ -263,13 +284,24 @@ export class HudController {
       callbacks.onFormulaClick();
     });
 
+    blurOnClick(this.netBtn, () => callbacks.onToggleNet());
+
     blurOnClick(this.statsBtn, () => {
       this.closeWelcome();
       this.closeSolvedModal();
       callbacks.onStatsClick();
     });
 
+    blurOnClick(this.settingsBtn, () => {
+      this.closeWelcome();
+      this.closeSolvedModal();
+      callbacks.onSettingsClick();
+    });
+
     blurOnClick(this.colorblindBtn, () => callbacks.onToggleColorblind());
+    blurOnClick(this.viewBottomBtn, () => callbacks.onToggleBottomView());
+    blurOnClick(this.flipCubeBtn, () => callbacks.onFlipCubeUpsideDown());
+    blurOnClick(this.viewResetBtn, () => callbacks.onResetCameraView());
 
     blurOnClick(this.undoBtn, () => callbacks.onUndoClick());
     blurOnClick(this.redoBtn, () => callbacks.onRedoClick());
@@ -342,6 +374,10 @@ export class HudController {
       this.closeGamepadMenu();
       callbacks.onStatsClick();
     });
+    blurOnClick(this.gpMenuSettingsBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onSettingsClick();
+    });
     blurOnClick(this.gpMenuHelpBtn, () => {
       this.closeGamepadMenu();
       this.openHelpModal();
@@ -369,7 +405,8 @@ export class HudController {
       !this.helpModal.classList.contains('is-hidden') ||
       !this.solvedModal.classList.contains('is-hidden') ||
       !this.gamepadMenuModal.classList.contains('is-hidden') ||
-      !this.statsModalBackdrop.classList.contains('is-hidden')
+      !this.statsModalBackdrop.classList.contains('is-hidden') ||
+      !this.settingsModalBackdrop.classList.contains('is-hidden')
     );
   }
 
@@ -386,6 +423,7 @@ export class HudController {
     const ordered = [
       this.confirmModal,
       this.helpModal,
+      this.settingsModalBackdrop,
       this.statsModalBackdrop,
       this.gamepadMenuModal,
       this.pauseOverlay,
@@ -495,6 +533,11 @@ export class HudController {
       this.clearGamepadFocusHighlights();
       return true;
     }
+    if (!this.settingsModalBackdrop.classList.contains('is-hidden')) {
+      this.settingsModalBackdrop.classList.add('is-hidden');
+      this.clearGamepadFocusHighlights();
+      return true;
+    }
     if (!this.statsModalBackdrop.classList.contains('is-hidden')) {
       this.statsModalBackdrop.classList.add('is-hidden');
       this.clearGamepadFocusHighlights();
@@ -542,11 +585,21 @@ export class HudController {
     this.confirmModal.classList.add('is-hidden');
   }
 
-  /** 更新色盲友善模式按鈕狀態 */
+  /** 更新色盲友善模式與 2D 展開圖按鈕狀態 */
   public syncColorblindButton(enabled: boolean): void {
     this.colorblindBtn.classList.toggle('is-active-mode', enabled);
     this.colorblindBtn.setAttribute('aria-pressed', String(enabled));
-    this.colorblindBtn.textContent = enabled ? '色盲標記：開' : '色盲標記';
+    this.colorblindBtn.textContent = enabled ? '色盲：開' : '色盲';
+  }
+
+  public syncNetButton(visible: boolean): void {
+    this.netBtn.classList.toggle('is-active-mode', visible);
+    this.netBtn.setAttribute('aria-pressed', String(visible));
+  }
+
+  public syncBottomViewButton(isBottom: boolean): void {
+    this.viewBottomBtn.classList.toggle('is-active', isBottom);
+    this.viewBottomBtn.textContent = isBottom ? '↕ 看頂面' : '↕ 看底面';
   }
 
   /** 顯示還原完成祝賀視窗（含最佳紀錄與 ao5 摘要） */
@@ -635,12 +688,17 @@ export class HudController {
 
   /** 同步鍵盤模式與層深度指示（SPEC §12 第 3 輪） */
   public syncKeyboardStatus(mode: KeyboardMode, layerDepth: number, size: CubeSize): void {
-    const isSpeed = mode === 'speed';
-    this.kbModeBtn.textContent = isSpeed ? '鍵盤：競速 (csTimer)' : '鍵盤：記號';
-    this.kbModeBtn.classList.toggle('is-speed', isSpeed);
+    const isNotation = mode === 'notation';
+    this.kbModeBtn.textContent =
+      mode === 'custom'
+        ? '鍵盤：自訂'
+        : mode === 'speed'
+          ? '鍵盤：競速 (csTimer)'
+          : '鍵盤：記號';
+    this.kbModeBtn.classList.toggle('is-speed', !isNotation);
 
     // 層深度選擇僅於記號模式生效
-    this.layerDepthBadgeEl.classList.toggle('is-hidden', isSpeed);
+    this.layerDepthBadgeEl.classList.toggle('is-hidden', !isNotation);
     const label =
       layerDepth === 1
         ? '外層'

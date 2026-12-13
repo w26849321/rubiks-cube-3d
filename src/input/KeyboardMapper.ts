@@ -1,8 +1,13 @@
+import {
+  DEFAULT_CUSTOM_KEYBOARD_BINDINGS,
+  type CustomKeyboardAction,
+  type CustomKeyboardBindings,
+} from '../core/KeyBindings';
 import { parseMoveToken } from '../core/notation';
 import type { CubeSize, Face, MoveCommand } from '../core/types';
 
-/** 鍵盤操作模式：notation=記號模式、speed=csTimer 競速模式 */
-export type KeyboardMode = 'notation' | 'speed';
+/** 鍵盤操作模式：notation=記號模式、speed=csTimer 競速模式、custom=個人化自訂鍵位 */
+export type KeyboardMode = 'notation' | 'speed' | 'custom';
 
 /** 記號模式：物理鍵位對應六個基本面（使用 event.code 避免輸入法或大小寫鎖定干擾） */
 const NOTATION_KEY_MAP: Record<string, Face> = {
@@ -49,16 +54,47 @@ export interface KeyMoveInput {
   mode: KeyboardMode;
   size: CubeSize;
   layerDepth: number;
+  customBindings?: CustomKeyboardBindings;
 }
+
+const CUSTOM_MOVE_ACTIONS: readonly CustomKeyboardAction[] = [
+  'U',
+  "U'",
+  'D',
+  "D'",
+  'L',
+  "L'",
+  'R',
+  "R'",
+  'F',
+  "F'",
+  'B',
+  "B'",
+  'y',
+  "y'",
+  'x2',
+];
 
 /**
  * 純函式鍵盤映射解析（便於單元測試與行為驗證）：
  * - 記號模式：U/D/L/R/F/B 依 layerDepth 轉動（1=外層、2=第2層、3=第3層），
  *   按住 Alt 轉為寬層（Rw / 3Rw），按住 Shift 為逆時針。
  * - 競速模式：對應 csTimer 14 鍵主鍵盤配置。
+ * - 自訂模式：依使用者個人化鍵位表轉換。
  */
 export function resolveKeyboardMove(input: KeyMoveInput): MoveCommand | null {
   const { code, shiftKey, altKey, mode, size } = input;
+
+  if (mode === 'custom') {
+    if (altKey) return null;
+    const bindings = input.customBindings ?? DEFAULT_CUSTOM_KEYBOARD_BINDINGS;
+    for (const action of CUSTOM_MOVE_ACTIONS) {
+      if (bindings[action] === code) {
+        return parseMoveToken(action, size);
+      }
+    }
+    return null;
+  }
 
   if (mode === 'speed') {
     if (altKey) return null;
@@ -112,14 +148,18 @@ export interface KeyboardMapperOptions {
   onUndo?: () => void;
   /** Ctrl+Y / Ctrl+Shift+Z 觸發 Redo */
   onRedo?: () => void;
+  /** 快速翻看底面／頂面視角（預設 V 鍵，可自訂） */
+  onToggleBottomView?: () => void;
   /** 層深度變更通知（數字鍵 1/2/3） */
   onLayerDepthChange?: (depth: number) => void;
   /** 初始鍵盤模式（預設記號模式） */
   initialMode?: KeyboardMode;
+  /** 個人化自訂鍵位表 */
+  customBindings?: CustomKeyboardBindings;
 }
 
 /**
- * 鍵盤輸入控制器（支援記號模式 / csTimer 競速模式、Alt 寬轉、1/2/3 層深度、Undo/Redo、Space/Esc）
+ * 鍵盤輸入控制器（支援記號／csTimer 競速／個人化自訂三模式、Alt 寬轉、1/2/3 層深度、Undo/Redo、Space/Esc/V）
  */
 export class KeyboardMapper {
   private readonly getSize: () => CubeSize;
@@ -129,10 +169,13 @@ export class KeyboardMapper {
   private readonly onEscape?: () => void;
   private readonly onUndo?: () => void;
   private readonly onRedo?: () => void;
+  private readonly onToggleBottomView?: () => void;
   private readonly onLayerDepthChange?: (depth: number) => void;
 
   private mode: KeyboardMode;
+  private customBindings: CustomKeyboardBindings;
   private layerDepth = 1;
+  private suspended = false;
   private attached = false;
 
   constructor(options: KeyboardMapperOptions) {
@@ -143,8 +186,12 @@ export class KeyboardMapper {
     this.onEscape = options.onEscape;
     this.onUndo = options.onUndo;
     this.onRedo = options.onRedo;
+    this.onToggleBottomView = options.onToggleBottomView;
     this.onLayerDepthChange = options.onLayerDepthChange;
     this.mode = options.initialMode ?? 'notation';
+    this.customBindings = options.customBindings
+      ? { ...options.customBindings }
+      : { ...DEFAULT_CUSTOM_KEYBOARD_BINDINGS };
   }
 
   public getMode(): KeyboardMode {
@@ -153,6 +200,15 @@ export class KeyboardMapper {
 
   public setMode(mode: KeyboardMode): void {
     this.mode = mode;
+  }
+
+  public setCustomBindings(bindings: CustomKeyboardBindings): void {
+    this.customBindings = { ...bindings };
+  }
+
+  /** 正在設定視窗錄製新按鍵時暫停主遊戲鍵盤監聽 */
+  public setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
   }
 
   public getLayerDepth(): number {
@@ -179,7 +235,7 @@ export class KeyboardMapper {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.repeat) return;
+    if (this.suspended || event.repeat) return;
     if (isEditableTarget(event.target)) return;
 
     const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
@@ -193,7 +249,7 @@ export class KeyboardMapper {
       return;
     }
 
-    // 2. Undo / Redo：Ctrl+Z、Backspace、Ctrl+Y、Ctrl+Shift+Z
+    // 2. Undo / Redo：Ctrl+Z、Backspace（或自訂 undo 鍵）、Ctrl+Y、Ctrl+Shift+Z
     if (hasCtrlOrMeta && !event.altKey) {
       if (event.code === 'KeyZ') {
         event.preventDefault();
@@ -211,19 +267,20 @@ export class KeyboardMapper {
         this.onRedo?.();
         return;
       }
-      // 其餘 Ctrl / Meta 瀏覽器快捷鍵（如 Ctrl+R）一律放行
       return;
     }
 
-    if (event.code === 'Backspace' && !event.altKey && !event.shiftKey) {
+    const undoCode = this.mode === 'custom' ? this.customBindings.undo : 'Backspace';
+    if (event.code === undoCode && !event.altKey && !event.shiftKey) {
       if (this.canAcceptMove && !this.canAcceptMove()) return;
       event.preventDefault();
       this.onUndo?.();
       return;
     }
 
-    // 3. Space：打亂或跳過打亂動畫
-    if (event.code === 'Space' && !event.altKey) {
+    // 3. Space（或自訂 scramble 鍵）：打亂或跳過打亂動畫
+    const scrambleCode = this.mode === 'custom' ? this.customBindings.scramble : 'Space';
+    if (event.code === scrambleCode && !event.altKey) {
       if (this.onScramble) {
         event.preventDefault();
         this.onScramble();
@@ -231,7 +288,19 @@ export class KeyboardMapper {
       return;
     }
 
-    // 4. 數字鍵 1 / 2 / 3 選擇層深度（SPEC §12 第 3 輪）
+    // 4. 快速看底面視角（預設 V 鍵，自訂模式跟隨個人化鍵位）
+    const bottomViewCode =
+      this.mode === 'custom' ? this.customBindings.toggleBottomView : 'KeyV';
+    if (event.code === bottomViewCode && !event.altKey && !event.shiftKey) {
+      if (this.canAcceptMove && !this.canAcceptMove()) return;
+      if (this.onToggleBottomView) {
+        event.preventDefault();
+        this.onToggleBottomView();
+      }
+      return;
+    }
+
+    // 5. 數字鍵 1 / 2 / 3 選擇層深度（SPEC §12 第 3 輪）
     if (!event.altKey && !event.shiftKey) {
       const digitDepth =
         event.code === 'Digit1' || event.code === 'Numpad1'
@@ -248,7 +317,7 @@ export class KeyboardMapper {
       }
     }
 
-    // 5. 轉動按鍵（依目前模式解析）
+    // 6. 轉動按鍵（依目前模式解析）
     if (this.canAcceptMove && !this.canAcceptMove()) return;
 
     const command = resolveKeyboardMove({
@@ -258,6 +327,7 @@ export class KeyboardMapper {
       mode: this.mode,
       size: this.getSize(),
       layerDepth: this.layerDepth,
+      customBindings: this.customBindings,
     });
 
     if (!command) return;

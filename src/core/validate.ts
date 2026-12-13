@@ -258,6 +258,13 @@ export function validateFormula(formula: Formula): FormulaValidationResult {
       }
       break;
 
+    case 'OLL_FULL':
+      checkRegionUntouched((p) => p[1] <= 0, '前兩層（F2L）');
+      if (countTopWhiteStickers() === formula.size * formula.size) {
+        errors.push('OLL 公式未改變頂面任何貼紙朝向');
+      }
+      break;
+
     case 'PLL_CORNER':
       checkRegionUntouched((p) => p[1] <= 0, '前兩層（F2L）');
       if (countTopWhiteStickers() !== formula.size * formula.size) {
@@ -282,7 +289,115 @@ export function validateFormula(formula: Formula): FormulaValidationResult {
       }
       break;
 
-    case 'PARITY':
+    case 'PLL_ANY':
+      checkRegionUntouched((p) => p[1] <= 0, '前兩層（F2L）');
+      if (countTopWhiteStickers() !== formula.size * formula.size) {
+        errors.push('PLL 公式破壞了頂面純色朝向');
+      }
+      if (countTopCornersDisplaced() + countTopEdgesDisplaced() < 2) {
+        errors.push('PLL 公式未置換任何頂層方塊');
+      }
+      break;
+
+    case 'PARITY_PLL': {
+      // 4×4 PLL Parity：六面中心純色（允許同色中心塊互換）、八角全不動、非頂層邊塊不動、頂面純色且置換頂層對邊
+      const checkCentersSolid = (label: string): void => {
+        for (const face of ['U', 'D', 'F', 'B', 'R', 'L'] as const) {
+          const target: Record<typeof face, Vec3Int> = {
+            U: [0, 1, 0],
+            D: [0, -1, 0],
+            F: [0, 0, 1],
+            B: [0, 0, -1],
+            R: [1, 0, 0],
+            L: [-1, 0, 0],
+          };
+          const colors = afterCubies
+            .filter((c) => c.stickers.length === 1)
+            .filter((c) => vecEquals(multiplyMatrixVec(c.rotation, c.stickers[0].localNormal), target[face]))
+            .map((c) => c.stickers[0].color);
+          if (new Set(colors).size !== 1) {
+            errors.push(`${label} 破壞了 ${face} 面中心塊純色`);
+          }
+        }
+      };
+      checkCentersSolid('PLL Parity');
+      checkRegionUntouched((p) => Math.abs(p[0]) === maxCoord && Math.abs(p[1]) === maxCoord && Math.abs(p[2]) === maxCoord, '八個角塊');
+      // 檢查所有非頂層邊塊（2 張貼紙且 y < maxCoord）完全不動
+      for (let i = 0; i < initCubies.length; i++) {
+        const initC = initCubies[i];
+        if (initC.stickers.length !== 2 || initC.position[1] === maxCoord) continue;
+        if (!cubieMatchesStickers(initC, afterCubies[i])) {
+          errors.push(`PLL Parity 破壞了非頂層邊塊 #${initC.id}`);
+          break;
+        }
+      }
+      if (countTopWhiteStickers() !== formula.size * formula.size) {
+        errors.push('PLL Parity 破壞了頂面純色');
+      }
+      if (countTopEdgesDisplaced() < 4) {
+        errors.push('4×4 PLL Parity 未置換兩組對邊');
+      }
+      break;
+    }
+
+    case 'PARITY_OLL':
+      // 4×4 / 5×5 純 OLL Parity：六面中心純色、八角全不動、非頂層邊塊全不動，僅翻轉頂層目標翼塊
+      for (const face of ['U', 'D', 'F', 'B', 'R', 'L'] as const) {
+        const target: Record<typeof face, Vec3Int> = {
+          U: [0, 1, 0],
+          D: [0, -1, 0],
+          F: [0, 0, 1],
+          B: [0, 0, -1],
+          R: [1, 0, 0],
+          L: [-1, 0, 0],
+        };
+        const colors = afterCubies
+          .filter((c) => c.stickers.length === 1)
+          .filter((c) => vecEquals(multiplyMatrixVec(c.rotation, c.stickers[0].localNormal), target[face]))
+          .map((c) => c.stickers[0].color);
+        if (new Set(colors).size !== 1) {
+          errors.push(`OLL Parity 破壞了 ${face} 面中心塊純色`);
+        }
+      }
+      checkRegionUntouched(
+        (p) => Math.abs(p[0]) === maxCoord && Math.abs(p[1]) === maxCoord && Math.abs(p[2]) === maxCoord,
+        '八個角塊',
+      );
+      for (let i = 0; i < initCubies.length; i++) {
+        const initC = initCubies[i];
+        if (initC.stickers.length !== 2 || initC.position[1] === maxCoord) continue;
+        if (!cubieMatchesStickers(initC, afterCubies[i])) {
+          errors.push(`OLL Parity 破壞了非頂層邊塊 #${initC.id}`);
+          break;
+        }
+      }
+      if (countTopWhiteStickers() === formula.size * formula.size) {
+        errors.push('OLL Parity 未翻轉任何頂層翼塊');
+      }
+      break;
+
+    case 'BIG_CUBE_EDGE':
+      // 大階併邊翻轉：檢查六面中心塊純色皆未受破壞
+      for (const face of ['U', 'D', 'F', 'B', 'R', 'L'] as const) {
+        const centerColors = afterCubies
+          .filter((c) => c.stickers.length === 1)
+          .filter((c) => {
+            const wn = multiplyMatrixVec(c.rotation, c.stickers[0].localNormal);
+            const target: Record<typeof face, Vec3Int> = {
+              U: [0, 1, 0],
+              D: [0, -1, 0],
+              F: [0, 0, 1],
+              B: [0, 0, -1],
+              R: [1, 0, 0],
+              L: [-1, 0, 0],
+            };
+            return vecEquals(wn, target[face]);
+          })
+          .map((c) => c.stickers[0].color);
+        if (new Set(centerColors).size !== 1) {
+          errors.push(`大階併邊公式破壞了 ${face} 面中心塊純色`);
+        }
+      }
       break;
   }
 

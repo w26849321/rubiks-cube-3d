@@ -266,6 +266,47 @@ export class CubeState {
   }
 
   /**
+   * 取得指定世界面之 N×N 二維貼紙配色矩陣（由上而下、由左而右對齊標準展開圖接縫，支援 3/4/5）。
+   */
+  public getFaceGrid(face: Face): FaceColor[][] {
+    const n = this.size;
+    const maxC = n - 1;
+    const asc = Array.from({ length: n }, (_, i) => 2 * i - maxC);
+    const desc = [...asc].reverse();
+
+    const lookup = new Map<string, FaceColor>();
+    for (const cubie of this.cubies) {
+      for (const sticker of cubie.stickers) {
+        const wn = multiplyMatrixVec(cubie.rotation, sticker.localNormal);
+        if (normalToFace(wn) === face) {
+          lookup.set(
+            `${cubie.position[0]},${cubie.position[1]},${cubie.position[2]}`,
+            sticker.color,
+          );
+        }
+      }
+    }
+
+    const pick = (x: number, y: number, z: number): FaceColor =>
+      lookup.get(`${x},${y},${z}`) ?? 'white';
+
+    switch (face) {
+      case 'U':
+        return asc.map((z) => asc.map((x) => pick(x, maxC, z)));
+      case 'D':
+        return desc.map((z) => asc.map((x) => pick(x, -maxC, z)));
+      case 'F':
+        return desc.map((y) => asc.map((x) => pick(x, y, maxC)));
+      case 'B':
+        return desc.map((y) => desc.map((x) => pick(x, y, -maxC)));
+      case 'L':
+        return desc.map((y) => asc.map((z) => pick(-maxC, y, z)));
+      case 'R':
+        return desc.map((y) => desc.map((z) => pick(maxC, y, z)));
+    }
+  }
+
+  /**
    * 還原判定（SPEC §4）：
    * 六個世界方向上所有朝外貼紙必須各自同色，且六面顏色互異。
    * 不綁定特定配色方向，允許整顆 x/y/z 旋轉後仍判定為已還原。

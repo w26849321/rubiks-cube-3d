@@ -4,22 +4,28 @@ export type FormulaLevel = 'L1' | 'L2' | 'L3' | 'L4';
 
 /**
  * 供 validate.ts 自動驗證宣稱效果之分類：
- * - F2L_INSERT：基礎槽位插入（非恆等且具合法有限階數）
+ * - F2L_INSERT：基礎槽位／F2L 插入（非恆等且具合法有限階數）
  * - SECOND_LAYER_EDGE：中層邊塊插入（保留底層 y=-2 完全不動）
  * - OLL_CROSS：頂層十字（保留前兩層 F2L 不動，且翻轉頂層邊塊）
  * - OLL_OCLL：頂層角塊翻轉（保留 F2L 與頂層四邊朝向不動，僅翻轉頂層角塊）
+ * - OLL_FULL：1-look OLL（保留 F2L 完全不動，且改變頂面貼紙朝向）
  * - PLL_CORNER：頂層換角（保留 F2L 與頂面全同色，且置換頂層角塊）
  * - PLL_EDGE：頂層換邊（保留 F2L、頂面全同色與頂層四角不動，僅置換頂層邊塊）
- * - PARITY：高階 Parity（預留給 4×4 / 5×5 特殊情況）
+ * - PLL_ANY：完整 PLL（保留 F2L 與頂面全同色，且置換頂層角／邊塊）
+ * - PARITY_4X4_PLL / PARITY_OLL / BIG_CUBE_EDGE：4×4 與 5×5 高階實戰與 Parity 驗證
  */
 export type FormulaEffectType =
   | 'F2L_INSERT'
   | 'SECOND_LAYER_EDGE'
   | 'OLL_CROSS'
   | 'OLL_OCLL'
+  | 'OLL_FULL'
   | 'PLL_CORNER'
   | 'PLL_EDGE'
-  | 'PARITY';
+  | 'PLL_ANY'
+  | 'PARITY_PLL'
+  | 'PARITY_OLL'
+  | 'BIG_CUBE_EDGE';
 
 /** 公式資料結構（SPEC §7，禁止寫死在 UI 程式碼中） */
 export interface Formula {
@@ -35,13 +41,15 @@ export interface Formula {
 }
 
 /**
- * 核心公式庫資料陣列：
- * - L1 初學層先法（8 條）
- * - L2 4LLL 進階頂層（16 條：2-look OLL 3+7 條、2-look PLL 2+4 條）
- * 每一條皆須通過 src/core/validate.ts 群論與效果驗證。
+ * 四級完整公式庫資料陣列（全部皆須通過 src/core/validate.ts 群論與效果驗證）：
+ * - L1 初階（層先法 LBL，8 條）
+ * - L2 中階（4LLL 兩段 OLL+PLL，16 條）
+ * - L3 高階（CFOP 精選 F2L 6 條＋高頻 OLL 8 條＋完整 21 條 PLL 全集 = 35 條）
+ * - L4 超高階（4×4 / 5×5 併邊與 OLL/PLL Parity = 5 條）
+ * 合計 64 條。
  */
 export const FORMULAS: readonly Formula[] = [
-  // ==================== L1 初學層先法（8 條） ====================
+  // ==================== L1 初階：層先法 LBL（8 條） ====================
   {
     id: 'l1-right-insert',
     name: '右手插入',
@@ -116,7 +124,7 @@ export const FORMULAS: readonly Formula[] = [
     effectType: 'PLL_CORNER',
     moves: "R' F R' B2 R F' R' B2 R2",
     description: '保持前兩層與頂面純色不變，將三個頂層角塊依循環歸位。',
-    recognition: '頂面全同色，將已歸位（或無對色）角塊放在左後方觀察三顆角塊循環。',
+    recognition: '頂面全同色，將已歸位角塊放在左後方觀察三顆角塊循環。',
     size: 3,
   },
   {
@@ -131,7 +139,7 @@ export const FORMULAS: readonly Formula[] = [
     size: 3,
   },
 
-  // ==================== L2 4LLL — 2-look OLL 黃十字（3 條） ====================
+  // ==================== L2 中階：4LLL 兩段頂層（16 條） ====================
   {
     id: 'l2-oll-line',
     name: 'OLL 十字：一字形（Line）',
@@ -165,8 +173,6 @@ export const FORMULAS: readonly Formula[] = [
     recognition: '頂面四條邊塊皆未朝上，頂面邊位只見中心一顆點。',
     size: 3,
   },
-
-  // ==================== L2 4LLL — 2-look OLL OCLL（7 條） ====================
   {
     id: 'l2-ocll-sune',
     name: 'OCLL：Sune（順小魚）',
@@ -244,8 +250,6 @@ export const FORMULAS: readonly Formula[] = [
     recognition: '頂面左後與右前已朝上，前左角頂色朝左、右後角頂色朝後。',
     size: 3,
   },
-
-  // ==================== L2 4LLL — 2-look PLL 換角（2 條） ====================
   {
     id: 'l2-pll-t',
     name: 'PLL 換角：T-perm（鄰角互換）',
@@ -268,8 +272,6 @@ export const FORMULAS: readonly Formula[] = [
     recognition: '頂面全同色但四周四面皆無同色角塊車頭燈（需對角交換）。',
     size: 3,
   },
-
-  // ==================== L2 4LLL — 2-look PLL 換邊（4 條） ====================
   {
     id: 'l2-pll-ua',
     name: 'PLL 換邊：Ua-perm（逆三邊）',
@@ -313,6 +315,454 @@ export const FORMULAS: readonly Formula[] = [
     description: '兩組相鄰邊塊各自互換，保持前兩層與四角完全不動。',
     recognition: '四面皆無完整條，且相鄰兩面（如前與右）的邊塊顏色彼此互換。',
     size: 3,
+  },
+
+  // ==================== L3 高階：CFOP 精選 F2L（6 條） ====================
+  {
+    id: 'l3-f2l-basic-r',
+    name: 'F2L 基本組槽（右）',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "R U R'",
+    description: '角邊已在頂層配對完成，3 步直接滑入右前槽位。',
+    recognition: '右前角與對應邊塊已在頂層黏合成對且顏色對齊側面。',
+    size: 3,
+  },
+  {
+    id: 'l3-f2l-sledge',
+    name: 'F2L 翻邊插入（Sledgehammer）',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "R' F R F'",
+    description: '極常用 4 步手法，可將組好對槽直接切入並同時調整頂層邊朝向。',
+    recognition: '配對槽位於頂層前側，使用大槌手法可避免換手。',
+    size: 3,
+  },
+  {
+    id: 'l3-f2l-white-up',
+    name: 'F2L 底色朝上配對',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "R U2 R' U' R U R'",
+    description: '角塊底色朝頂面時，先拉起旋轉 180° 與邊塊配對再直接入槽。',
+    recognition: '目標角塊底面色朝上，邊塊側面色與中心對齊在後方。',
+    size: 3,
+  },
+  {
+    id: 'l3-f2l-split-same',
+    name: 'F2L 同色頂面分離組槽',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "U R U2 R' U R U' R'",
+    description: '角塊與邊塊頂色相同且相鄰，利用槽位藏角分離後無縫入槽。',
+    recognition: '頂層角邊皆可見且頂面色相同，藏角後 U2 即可自然配對。',
+    size: 3,
+  },
+  {
+    id: 'l3-f2l-corner-in',
+    name: 'F2L 角已在槽內配對',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "U' R U' R' U2 R U' R'",
+    description: '角塊已落入槽中但方向不對或缺少邊塊，順手帶出配對再歸位。',
+    recognition: '底角已在右前槽位，對應邊塊在頂層等待組對。',
+    size: 3,
+  },
+  {
+    id: 'l3-f2l-flip-in-slot',
+    name: 'F2L 槽內邊塊翻反修正',
+    level: 'L3',
+    category: 'CFOP-F2L',
+    effectType: 'F2L_INSERT',
+    moves: "R U' R' U R U2 R' U R U' R'",
+    description: '角塊與邊塊皆已在右前槽內但邊塊翻反時，原地取出重組。',
+    recognition: '右前槽位角已正、邊塊位置對但雙色顛倒。',
+    size: 3,
+  },
+
+  // ==================== L3 高階：常用 1-look OLL（8 條） ====================
+  {
+    id: 'l3-oll-33',
+    name: 'OLL 33（T 字小槌）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "R U R' U' R' F R F'",
+    description: '右手公式接 Sledgehammer，8 步一步完成頂面全同色。',
+    recognition: '頂面呈現橫向 T 字型，左側兩角頂色背對朝前後。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-37',
+    name: 'OLL 37（方形小魚）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "F R' F' R U R U' R'",
+    description: '最流暢的 8 步 OLL 之一，正反手一氣呵成翻正頂面。',
+    recognition: '頂面左上方為 2×2 小塊延伸出對角小魚尾。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-44',
+    name: 'OLL 44（P 字寬轉）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "Fw R U R' U' Fw'",
+    description: '僅 6 步寬層手法，將右側 P 字塊瞬間翻正為純色頂面。',
+    recognition: '頂面右側呈現豎立 P 字形，左側正面見對稱條。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-31',
+    name: 'OLL 31（P 字翻轉右）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "R' U' F U R U' R' F' R",
+    description: '9 步流暢手法處理無長條的 P 字頂面圖形。',
+    recognition: '頂面呈反 P 形，右側無 3 連條而是 2 連塊。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-32',
+    name: 'OLL 32（P 字翻轉左）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "R U B' U' R' U R B R'",
+    description: 'OLL 31 的鏡像對稱公式，9 步翻正左側 P 字形。',
+    recognition: '頂面呈正 P 形，與 OLL 31 左右對稱。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-51',
+    name: 'OLL 51（一字雙車燈）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "F U R U' R' U R U' R' F'",
+    description: '頂面一字條配上兩組右手循環，極易記憶的 10 步 OLL。',
+    recognition: '頂面中央橫向一字形，右側有一對朝右車頭燈。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-28',
+    name: 'OLL 28（隱形箭頭）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "M' U M U2 M' U M",
+    description: '全中層 M 與 U 組成，僅翻轉相鄰兩條頂層邊塊、四角全不動。',
+    recognition: '頂面四角與兩條邊已朝上，只剩前與右兩條相鄰邊翻反。',
+    size: 3,
+  },
+  {
+    id: 'l3-oll-57',
+    name: 'OLL 57（工字形）',
+    level: 'L3',
+    category: 'CFOP-OLL',
+    effectType: 'OLL_FULL',
+    moves: "R U R' U' M' U R U' Rw'",
+    description: '頂面僅剩前後兩條對邊翻反時，9 步中層流暢收尾。',
+    recognition: '頂面呈現大寫 H／工字形，僅前後兩條對邊未朝上。',
+    size: 3,
+  },
+
+  // ==================== L3 高階：完整 21 條 1-look PLL 全集 ====================
+  {
+    id: 'l3-pll-aa',
+    name: 'PLL 01：Aa-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_CORNER',
+    moves: "R' F R' B2 R F' R' B2 R2",
+    description: '四角位置順／逆三循環（邊塊不動），無需整顆換手。',
+    recognition: '左後方有 2×2 完整塊＋車頭燈，三顆角塊循環歸位。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ab',
+    name: 'PLL 02：Ab-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_CORNER',
+    moves: "R2 B2 R F R' B2 R F' R",
+    description: 'Aa-perm 的逆向三循環角塊公式。',
+    recognition: '與 Aa 同為 2×2 完整塊配三角落循環，方向相反。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-e',
+    name: 'PLL 03：E-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_CORNER',
+    moves: "x' R U' R' D R U R' D' R U R' D R U' R' D' x",
+    description: '前後兩對相鄰角同時互換（邊塊全不動），經典雙交換 PLL。',
+    recognition: '四面皆無車頭燈與 2 連條，左右兩組角塊各自上下互換。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-f',
+    name: 'PLL 04：F-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R",
+    description: '左側一整條 3 連塊完整，右側相鄰兩角與對應兩邊同時互換。',
+    recognition: '僅有一面具完整 3 連條（置於左側），其餘三面無車頭燈。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ga',
+    name: 'PLL 05：Ga-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R2 U R' U R' U' R U' R2 D U' R' U R D'",
+    description: 'G 系列之一：三顆角塊與三條邊塊同時三循環。',
+    recognition: '車頭燈在左側，2 連小塊位於右前（正面右側）。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-gb',
+    name: 'PLL 06：Gb-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R' U' R U D' R2 U R' U R U' R U' R2 D",
+    description: 'Ga-perm 的逆向公式，處理車頭燈在左、2 連塊在後右的情境。',
+    recognition: '車頭燈在左側，2 連小塊位於背面右側。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-gc',
+    name: 'PLL 07：Gc-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R2 U' R U' R U R' U R2 D' U R U' R' D",
+    description: 'Ga 的前後鏡像，處理車頭燈在左、2 連塊在右後的情境。',
+    recognition: '車頭燈在左側，2 連小塊位於右面偏後方。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-gd',
+    name: 'PLL 08：Gd-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R U R' U' D R2 U' R U' R' U R' U R2 D'",
+    description: 'Gc-perm 的逆向公式，完成四條 G-perm 拼圖。',
+    recognition: '車頭燈在左側，2 連小塊位於正面偏左側。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-h',
+    name: 'PLL 09：H-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_EDGE',
+    moves: 'M2 U M2 U2 M2 U M2',
+    description: '十字對邊兩組互換，最快 PLL 之一。',
+    recognition: '四角已對好，四面邊塊皆為對面色。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ja',
+    name: 'PLL 10：Ja-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "L' U' L F L' U' L U L F' L2 U L U",
+    description: 'Jb 的左手鏡像，右側整條完整並交換左側鄰角與鄰邊。',
+    recognition: '右側有完整 3 連條，前左與左面各有一組 2 連小塊。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-jb',
+    name: 'PLL 11：Jb-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R U R' F' R U R' U' R' F R2 U' R' U'",
+    description: '最受歡迎的高速 PLL，右側鄰角與前右鄰邊互換。',
+    recognition: '左側有完整 3 連條，正面與右面各有一組 2 連小塊。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-na',
+    name: 'PLL 12：Na-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'",
+    description: '對角與對邊對稱互換（含 Jb 內嵌，非常好記）。',
+    recognition: '四面右側皆有 2 連塊，呈現旋轉對稱的 N 字形。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-nb',
+    name: 'PLL 13：Nb-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R' U R U' R' F' U' F R U R' F R' F' R U' R",
+    description: 'Na-perm 的鏡像版本，交換另一組對角與對邊。',
+    recognition: '四面左側皆有 2 連塊，與 Na 左右鏡像對稱。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ra',
+    name: 'PLL 14：Ra-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R U' R' U' R U R D R' U' R D' R' U2 R' U'",
+    description: '左側車頭燈搭配右側鄰角與鄰邊交換（RUD 手法極順）。',
+    recognition: '正面左側見車頭燈，且右側有一組相連的 2 連塊。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-rb',
+    name: 'PLL 15：Rb-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R' U2 R U2 R' F R U R' U' R' F' R2 U'",
+    description: 'Ra-perm 的鏡像公式，流暢的 R/U/F 手法。',
+    recognition: '正面見車頭燈且左側連接一組 2 連塊。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-t',
+    name: 'PLL 16：T-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R U R' U' R' F R2 U' R' U' R U R' F'",
+    description: '右側鄰角互換＋左右對邊互換，CFOP 必背核心 PLL。',
+    recognition: '左側車頭燈＋前後各自靠左有一組 2 連塊，構成 T 字交換。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ua',
+    name: 'PLL 17：Ua-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_EDGE',
+    moves: "R U' R U R U R U' R' U' R2",
+    description: '僅逆時針三循環三條邊塊（RU 二連組極速手法）。',
+    recognition: '後方整條完整，前面邊塊顏色屬於右面。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-ub',
+    name: 'PLL 18：Ub-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_EDGE',
+    moves: "R2 U R U R' U' R' U' R' U R'",
+    description: '僅順時針三循環三條邊塊。',
+    recognition: '後方整條完整，前面邊塊顏色屬於左面。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-v',
+    name: 'PLL 19：V-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2",
+    description: '無整顆換手的 RUD 版本 V-perm，交換對角與相鄰兩邊。',
+    recognition: '左後方有 2×2 完整角邊塊，其餘各面皆無車頭燈。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-y',
+    name: 'PLL 20：Y-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_ANY',
+    moves: "F R U' R' U' R U R' F' R U R' U' R' F R F'",
+    description: '對角兩顆角塊＋前與左兩條邊塊同時互換。',
+    recognition: '正面偏左與左面偏前各有 2 連塊夾著一顆單色角，四面無車頭燈。',
+    size: 3,
+  },
+  {
+    id: 'l3-pll-z',
+    name: 'PLL 21：Z-perm',
+    level: 'L3',
+    category: 'CFOP-完整 PLL',
+    effectType: 'PLL_EDGE',
+    moves: "M2 U M2 U M' U2 M2 U2 M' U2",
+    description: '僅交換兩組相鄰邊塊，四角完全不動。',
+    recognition: '四面皆無完整條，且相鄰兩面邊塊顏色兩兩互換。',
+    size: 3,
+  },
+
+  // ==================== L4 超高階：4×4 / 5×5 大階實戰與 Parity（5 條） ====================
+  {
+    id: 'l4-4x4-edge-flip',
+    name: '4×4 併邊槽位翻轉',
+    level: 'L4',
+    category: '4×4 降階併邊',
+    effectType: 'BIG_CUBE_EDGE',
+    moves: "R U R' F R' F' R",
+    description: '4×4 降階併邊時原地翻轉右前邊組，讓兩顆同色翼塊錯開配對。',
+    recognition: '右前槽（FR）兩顆翼塊顏色上下相反，需翻轉後再橫切併邊。',
+    size: 4,
+  },
+  {
+    id: 'l4-4x4-pll-parity',
+    name: '4×4 PLL Parity（對邊互換）',
+    level: 'L4',
+    category: '4×4 特殊 Parity',
+    effectType: 'PARITY_PLL',
+    moves: '2R2 U2 2R2 Uw2 2R2 2U2',
+    description: '4×4 偶數階獨有特殊情況：僅互換頂層前後兩組對邊，六中心與八角完全不動！',
+    recognition: '當作 3×3 解到最後只剩兩組對邊互換（3×3 不可能出現的單純二交換）。',
+    size: 4,
+  },
+  {
+    id: 'l4-4x4-oll-parity',
+    name: '4×4 OLL Parity（純單邊翻轉）',
+    level: 'L4',
+    category: '4×4 特殊 Parity',
+    effectType: 'PARITY_OLL',
+    moves: "2R2 B2 U2 2L U2 2R' U2 2R U2 F2 2R F2 2L' B2 2R2",
+    description: '4×4 純淨單邊翻轉（15 步無換手）：僅翻正頂層前緣單一組邊塊，四角與中心全不動！',
+    recognition: '頂面十字出現奇數條（1 條或 3 條）朝上，需先修正單邊翻轉才能繼續 OLL。',
+    size: 4,
+  },
+  {
+    id: 'l4-5x5-edge-flip',
+    name: '5×5 併邊槽位翻轉',
+    level: 'L4',
+    category: '5×5 降階併邊',
+    effectType: 'BIG_CUBE_EDGE',
+    moves: "R U R' F R' F' R",
+    description: '5×5 組三件式邊組時原地翻轉右前邊槽，方便將最後兩組邊塊配對完整。',
+    recognition: '右前邊槽三件邊塊方向相反，翻轉後即可用寬層切回配對。',
+    size: 5,
+  },
+  {
+    id: 'l4-5x5-oll-parity',
+    name: '5×5 OLL Parity（純翼塊單邊翻轉）',
+    level: 'L4',
+    category: '5×5 特殊 Parity',
+    effectType: 'PARITY_OLL',
+    moves: "2R2 B2 U2 2L U2 2R' U2 2R U2 F2 2R F2 2L' B2 2R2",
+    description: '5×5 純淨翼塊翻轉：保持六個 3×3 中心與八角全不動，僅原地翻正前頂單邊兩顆翼塊！',
+    recognition: '5×5 最後一條邊的中間邊塊已正，但左右兩側翼塊雙色顛倒（俗稱 OLL Parity）。',
+    size: 5,
   },
 ];
 

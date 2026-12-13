@@ -277,6 +277,38 @@ body {
   gap: 6px;
 }
 
+.fp-tabs-4 {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.fp-tabs-4 .fp-tab {
+  font-size: 11px;
+  padding: 6px 4px;
+}
+
+.fp-notation-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fp-edit-num-btn {
+  margin-left: auto;
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.fp-size-tag {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .fp-tab {
   appearance: none;
   border: 1px solid var(--border-subtle);
@@ -838,7 +870,7 @@ body.is-teaching-mode .scramble-bar {
   }
 }
 
-/* 右下角方位指示器卡片 */
+/* 右下角方位指示器卡片（含快速看底面／翻面按鈕） */
 .gizmo-card {
   position: fixed;
   right: 20px;
@@ -847,9 +879,64 @@ body.is-teaching-mode .scramble-bar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 10px 10px 8px;
-  pointer-events: none;
+  pointer-events: auto;
+}
+
+.quick-view-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.qv-btn {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.qv-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+}
+
+.qv-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--border-accent);
+  color: var(--accent-hover);
+}
+
+/* 右上角即時 2D 六面展開圖卡片 */
+.net-card {
+  position: fixed;
+  top: 76px;
+  right: 20px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.net-card-header {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.net-svg-host svg {
+  display: block;
 }
 
 /* 底部左側公式歷史列（不遮擋中央 3D 方塊與右下角方位指示器） */
@@ -857,7 +944,7 @@ body.is-teaching-mode .scramble-bar {
   position: fixed;
   left: 20px;
   bottom: 20px;
-  right: 164px;
+  right: 220px;
   max-width: 680px;
   z-index: 10;
   display: flex;
@@ -1303,6 +1390,218 @@ body.is-teaching-mode .scramble-bar {
 
 .stats-footer .btn-accent {
   margin-right: auto;
+}
+
+/* ==================== v1.2 個人化設定與手把藍牙檢測視窗 ==================== */
+.settings-card {
+  max-width: 720px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100vh - 44px);
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.settings-body {
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.settings-mode-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.bind-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.bind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(9, 13, 22, 0.52);
+  border: 1px solid var(--border-subtle);
+}
+
+.bind-label {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.bind-key-btn {
+  min-width: 88px;
+  padding: 5px 10px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.num-map-input {
+  width: 68px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.num-map-input:focus {
+  outline: 2px solid var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.notation-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.58);
+  border: 1px solid var(--border-accent);
+}
+
+.notation-preview strong {
+  font-size: 15px;
+}
+
+.settings-subfooter {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* 手把即時診斷器樣式 */
+.diag-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diag-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.diag-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.diag-pill.is-online {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
+.diag-pill.is-offline {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-secondary);
+}
+
+.diag-info-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.56);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.diag-info-box strong {
+  color: var(--text-primary);
+}
+
+.diag-sticks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.diag-stick-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.5);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+
+.diag-btn-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diag-btn-chip {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.diag-btn-chip.is-pressed {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+  color: #111827;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.55);
+}
+
+.diag-tip {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.diag-tip strong {
+  color: var(--accent-hover);
 }
 
 @media (max-width: 720px) {
