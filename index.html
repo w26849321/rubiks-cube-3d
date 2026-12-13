@@ -52,6 +52,9 @@
         <span id="scramble-text" class="scramble-text tabular-nums"></span>
       </div>
 
+      <!-- 輕量非阻塞 Toast 提示（例如手把斷線提示，絕不中斷計時） -->
+      <div id="toast-banner" class="toast-banner glass-panel is-hidden" role="status" aria-live="polite"></div>
+
       <!-- 首次進入一次性拖曳提示（操作一次後消失並記住） -->
       <div id="first-drag-hint" class="drag-hint glass-panel" role="status">
         <span class="drag-hint-icon" aria-hidden="true">↔</span>
@@ -69,6 +72,7 @@
           <span id="layer-depth-badge" class="depth-badge tabular-nums" title="按數字鍵 1 / 2 / 3 切換層深度">
             層深：1（外層）
           </span>
+          <span id="gamepad-status" class="gamepad-badge is-hidden" title="PS5 DualSense 手把連線與模式狀態"></span>
           <span id="solved-badge" class="status-badge is-solved">已還原</span>
         </div>
         <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
@@ -156,11 +160,28 @@
         </div>
       </div>
 
+      <!-- 手把快捷選單（按 Options 開啟，十字鍵導航、✕ 確認、○ 返回） -->
+      <div id="gamepad-menu-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="gp-menu-title">
+        <div class="modal-card modal-sm glass-panel">
+          <span class="modal-kicker">GAMEPAD MENU</span>
+          <h2 id="gp-menu-title" class="modal-title">手把選單</h2>
+          <p class="modal-desc">十字鍵選擇・✕ 確認・○ 或 Options 返回遊戲</p>
+          <div class="gp-menu-list">
+            <button type="button" id="gp-menu-resume" class="btn-accent btn-lg">繼續遊戲</button>
+            <button type="button" id="gp-menu-scramble" class="btn-ghost btn-lg">打亂開局</button>
+            <button type="button" id="gp-menu-size" class="btn-ghost btn-lg">切換方塊尺寸（3→4→5）</button>
+            <button type="button" id="gp-menu-formula" class="btn-ghost btn-lg">開啟／關閉公式教學</button>
+            <button type="button" id="gp-menu-help" class="btn-ghost btn-lg">操作說明</button>
+            <button type="button" id="gp-menu-reset" class="btn-ghost btn-lg">重設方塊</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 操作說明彈窗 -->
       <div id="help-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
         <div class="modal-card help-card glass-panel">
           <h2 id="help-title" class="modal-title">操作說明</h2>
-          <div class="help-grid">
+          <div class="help-grid help-grid-3">
             <div class="help-section">
               <h3>滑鼠操作</h3>
               <ul>
@@ -176,6 +197,16 @@
                 <li><strong>競速模式（csTimer）</strong>：<code>F/J</code>=U'/U、<code>D/E</code>=L/L'、<code>I/K</code>=R/R'、<code>S/L</code>=D/D'、<code>H/G</code>=F/F'、<code>W/O</code>=B/B'、<code>A/;</code>=y'/y</li>
                 <li><strong>Undo / Redo</strong>：<code>Ctrl+Z</code> 或 <code>Backspace</code> 復原；<code>Ctrl+Y</code> 重做</li>
                 <li><strong>系統鍵</strong>：<code>Space</code> 打亂／跳過打亂；<code>Esc</code> 暫停／關閉視窗</li>
+              </ul>
+            </div>
+            <div class="help-section">
+              <h3>PS5 DualSense 手把</h3>
+              <ul>
+                <li><strong>面轉</strong>：<code>△</code>=U、<code>✕</code>=D、<code>□</code>=L、<code>○</code>=R、<code>R1</code>=F、<code>L1</code>=B</li>
+                <li><strong>修飾</strong>：按住 <code>L2</code> 逆時針、<code>R2</code> 180°</li>
+                <li><strong>十字鍵</strong>：上／下切換層深與寬層、左／右整顆 <code>y'/y</code> 旋轉</li>
+                <li><strong>搖桿</strong>：左搖桿轉視角、右搖桿縮放、<code>L3</code> 重置視角</li>
+                <li><strong>功能</strong>：<code>Create</code> 打亂、<code>觸控板</code> Undo、<code>Options</code> 選單模式（十字鍵＋<code>✕</code>確認／<code>○</code>返回）</li>
               </ul>
             </div>
           </div>

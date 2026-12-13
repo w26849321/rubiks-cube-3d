@@ -8,6 +8,7 @@ import { MoveQueue } from './core/MoveQueue';
 import { generateScramble } from './core/scrambler';
 import type { Axis, CubeSize, MoveCommand } from './core/types';
 import { getFormulaTargetCubieIds } from './core/validate';
+import { GamepadController } from './input/GamepadController';
 import { KeyboardMapper, type KeyboardMode } from './input/KeyboardMapper';
 import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
@@ -101,6 +102,8 @@ function bootstrap(): void {
   let dragController: DragController;
   // eslint-disable-next-line prefer-const
   let keyboardMapper: KeyboardMapper;
+  // eslint-disable-next-line prefer-const
+  let gamepadController: GamepadController;
 
   const clearDemoTimer = (): void => {
     if (demoStepTimer !== null) {
@@ -152,8 +155,11 @@ function bootstrap(): void {
 
         const summary = gameSession.onMoveSettled(isSolved, performance.now());
         if (summary) {
+          gamepadController.vibrate('solved');
           hud.syncSession(gameSession.getSnapshot(performance.now()));
           hud.showSolvedModal(summary);
+        } else if (!flushing) {
+          gamepadController.vibrate('snap');
         }
       },
       onQueueDrained: (currentState) => {
@@ -244,6 +250,7 @@ function bootstrap(): void {
 
     const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
     hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, formula.size);
+    gamepadController.syncForSize();
     formulaPanel.render();
   };
 
@@ -288,6 +295,7 @@ function bootstrap(): void {
     activeQueue = freeQueue;
     const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
     hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, freeCubeState.size);
+    gamepadController.syncForSize();
     syncHistoryHud(freeCubeState.isSolved());
     hud.syncSession(gameSession.getSnapshot(performance.now()));
   };
@@ -324,24 +332,29 @@ function bootstrap(): void {
       case 'correct':
         if (evalRes.completedFormula) {
           saveCompletedFormulaIds(trainer.getCompletedIds());
+          gamepadController.vibrate('solved');
           formulaPanel.setFollowFeedback(null, true);
         } else {
+          gamepadController.vibrate('snap');
           formulaPanel.setFollowFeedback(null);
         }
         activeQueue.enqueue(command, { durationMs: 140 });
         break;
 
       case 'mistake_reverted':
+        gamepadController.vibrate('snap');
         formulaPanel.setFollowFeedback('已復原錯步，請繼續下一步！');
         activeQueue.enqueue(command, { durationMs: 130 });
         break;
 
       case 'mistake':
+        gamepadController.vibrate('error');
         formulaPanel.setFollowFeedback(null);
         activeQueue.enqueue(command, { durationMs: 140 });
         break;
 
       case 'blocked_by_mistake':
+        gamepadController.vibrate('error');
         // 尚有未復原錯步：若來自拖曳則彈回原位並提示先復原該步
         rubiksMesh.cancelInteractiveDrag(() => {
           if (teachingCubeState) rubiksMesh.syncFromState(teachingCubeState);
@@ -371,6 +384,7 @@ function bootstrap(): void {
     gameSession.reset(nextSize);
     const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
     hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, nextSize);
+    gamepadController.syncForSize();
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
   };
@@ -506,7 +520,10 @@ function bootstrap(): void {
 
     if (!canPlayerTurnCube() || dragController.isDragging) return;
     const undone = moveHistory.popUndo(freeCubeState.size);
-    if (!undone) return;
+    if (!undone) {
+      gamepadController.vibrate('error');
+      return;
+    }
 
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
@@ -536,6 +553,10 @@ function bootstrap(): void {
   // 3. 初始化 HUD 與左側公式教學面板
   hud = new HudController({
     onSelectSize: handleSelectSize,
+    onCycleSize: () => {
+      const next: CubeSize = freeCubeState.size === 3 ? 4 : freeCubeState.size === 4 ? 5 : 3;
+      handleSelectSize(next);
+    },
     onScrambleClick: handleScrambleAction,
     onFormulaClick: handleToggleFormulaMode,
     onUndoClick: handleUndo,
@@ -653,12 +674,57 @@ function bootstrap(): void {
   });
   keyboardMapper.attach();
 
+  // 6. PS5 DualSense 手把控制器（熱插拔偵測、每幀輪詢、遊戲／選單雙模式與分級震動）
+  gamepadController = new GamepadController({
+    getSize: () => activeCubeState.size,
+    canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
+    canAcceptRepeat: () => activeQueue.pendingCount < 2,
+    isMenuActive: () => hud.isMenuNavigationActive(),
+    onMove: handlePlayerMove,
+    onScramble: handleScrambleAction,
+    onUndo: handleUndo,
+    onOrbit: (dAzimuth, dPolar) => {
+      if (!dragController.isDragging) {
+        sceneManager.orbitBy(dAzimuth, dPolar);
+      }
+    },
+    onZoom: (dDist) => sceneManager.zoomBy(dDist),
+    onResetCamera: () => sceneManager.resetCameraView(),
+    onToggleMenu: () => {
+      if (hud.closeTopModalOnEscape()) return;
+      if (!teachingActive && gameSession.getPhase() === 'PAUSED') {
+        handleTogglePause();
+        return;
+      }
+      if (!teachingActive && gameSession.getPhase() === 'SOLVING') {
+        handleTogglePause();
+        return;
+      }
+      hud.openGamepadMenu();
+    },
+    onMenuNavigate: (dir) => hud.navigateActiveMenu(dir),
+    onMenuConfirm: () => hud.confirmActiveMenu(),
+    onMenuBack: () => {
+      if (hud.closeTopModalOnEscape()) return;
+      if (!teachingActive && gameSession.getPhase() === 'PAUSED') {
+        handleTogglePause();
+      }
+    },
+    onStatusChange: (status) => hud.syncGamepadStatus(status),
+    onDisconnected: (name) => {
+      // 手把斷線僅跳輕量提示，絕不中斷目前計時或遊戲（SPEC §12 第 5 輪）
+      hud.showToast(`${name} 已斷線，可改用滑鼠或鍵盤繼續遊戲`);
+    },
+  });
+  gamepadController.attach();
+
   hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
 
-  // 6. 主渲染迴圈
+  // 7. 主渲染迴圈
   sceneManager.onFrame((now) => {
+    gamepadController.poll(now);
     rubiksMesh.updateAnimation(now);
     gizmo.syncWithCamera(sceneManager.camera);
     if (!teachingActive && gameSession.getPhase() === 'SOLVING') {

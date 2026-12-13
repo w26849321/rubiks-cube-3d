@@ -996,7 +996,7 @@ body.is-teaching-mode .scramble-bar {
 }
 
 .help-card {
-  max-width: 560px;
+  max-width: 780px;
   text-align: left;
 }
 
@@ -1095,6 +1095,56 @@ body.is-teaching-mode .scramble-bar {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
   margin: 12px 0 20px;
+}
+
+.help-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* 階段 8：手把狀態徽章、斷線 Toast 與選單導航焦點外框 */
+.gamepad-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #d8b4fe;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.gamepad-badge.is-menu {
+  background: var(--accent-soft);
+  border-color: var(--border-accent);
+  color: var(--accent-hover);
+}
+
+.toast-banner {
+  position: fixed;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border-color: var(--border-accent);
+  background: var(--surface-glass-strong);
+  color: var(--accent-hover);
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.gp-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.is-gamepad-focus {
+  outline: 2px solid var(--accent-hover) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.45);
 }
 
 .help-section h3 {

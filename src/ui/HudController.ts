@@ -1,5 +1,6 @@
 import { formatElapsedMs, type GameSnapshot, type SolveSummary } from '../core/GameSession';
 import type { CubeSize } from '../core/types';
+import type { GamepadStatusSnapshot } from '../input/GamepadController';
 import type { KeyboardMode } from '../input/KeyboardMapper';
 
 const FIRST_HINT_STORAGE_KEY = 'rubiks_cube_seen_drag_hint_v1';
@@ -45,6 +46,7 @@ function blurOnClick(button: HTMLButtonElement, handler: () => void): void {
 
 export interface HudCallbacks {
   onSelectSize: (size: CubeSize) => void;
+  onCycleSize: () => void;
   onScrambleClick: () => void;
   onFormulaClick: () => void;
   onUndoClick: () => void;
@@ -74,6 +76,8 @@ export class HudController {
   private readonly helpBtn: HTMLButtonElement;
   private readonly kbModeBtn: HTMLButtonElement;
   private readonly layerDepthBadgeEl: HTMLElement;
+  private readonly gamepadStatusEl: HTMLElement;
+  private readonly toastBannerEl: HTMLElement;
   private readonly scrambleBar: HTMLElement;
   private readonly scrambleTextEl: HTMLElement;
   private readonly historyListEl: HTMLElement;
@@ -107,11 +111,21 @@ export class HudController {
   private readonly pauseOverlay: HTMLElement;
   private readonly pauseResumeBtn: HTMLButtonElement;
 
+  private readonly gamepadMenuModal: HTMLElement;
+  private readonly gpMenuResumeBtn: HTMLButtonElement;
+  private readonly gpMenuScrambleBtn: HTMLButtonElement;
+  private readonly gpMenuSizeBtn: HTMLButtonElement;
+  private readonly gpMenuFormulaBtn: HTMLButtonElement;
+  private readonly gpMenuHelpBtn: HTMLButtonElement;
+  private readonly gpMenuResetBtn: HTMLButtonElement;
+
   private readonly helpModal: HTMLElement;
   private readonly helpCloseBtn: HTMLButtonElement;
 
   private confirmAction: (() => void) | null = null;
   private hasSeenDragHint: boolean;
+  private toastTimer: number | null = null;
+  private menuFocusIndex = 0;
 
   constructor(callbacks: HudCallbacks) {
     this.sizeButtons = Array.from(
@@ -127,6 +141,8 @@ export class HudController {
     this.helpBtn = this.requireEl<HTMLButtonElement>('btn-help');
     this.kbModeBtn = this.requireEl<HTMLButtonElement>('btn-kb-mode');
     this.layerDepthBadgeEl = this.requireEl('layer-depth-badge');
+    this.gamepadStatusEl = this.requireEl('gamepad-status');
+    this.toastBannerEl = this.requireEl('toast-banner');
     this.scrambleBar = this.requireEl('scramble-bar');
     this.scrambleTextEl = this.requireEl('scramble-text');
     this.historyListEl = this.requireEl('history-list');
@@ -158,6 +174,14 @@ export class HudController {
 
     this.pauseOverlay = this.requireEl('pause-overlay');
     this.pauseResumeBtn = this.requireEl<HTMLButtonElement>('pause-resume');
+
+    this.gamepadMenuModal = this.requireEl('gamepad-menu-modal');
+    this.gpMenuResumeBtn = this.requireEl<HTMLButtonElement>('gp-menu-resume');
+    this.gpMenuScrambleBtn = this.requireEl<HTMLButtonElement>('gp-menu-scramble');
+    this.gpMenuSizeBtn = this.requireEl<HTMLButtonElement>('gp-menu-size');
+    this.gpMenuFormulaBtn = this.requireEl<HTMLButtonElement>('gp-menu-formula');
+    this.gpMenuHelpBtn = this.requireEl<HTMLButtonElement>('gp-menu-help');
+    this.gpMenuResetBtn = this.requireEl<HTMLButtonElement>('gp-menu-reset');
 
     this.helpModal = this.requireEl('help-modal');
     this.helpCloseBtn = this.requireEl<HTMLButtonElement>('help-close');
@@ -248,6 +272,32 @@ export class HudController {
     // 暫停遮罩
     blurOnClick(this.pauseResumeBtn, () => callbacks.onResumeClick());
 
+    // 手把快捷選單
+    blurOnClick(this.gpMenuResumeBtn, () => this.closeGamepadMenu());
+    blurOnClick(this.gpMenuScrambleBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onScrambleClick();
+    });
+    blurOnClick(this.gpMenuSizeBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onCycleSize();
+    });
+    blurOnClick(this.gpMenuFormulaBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onFormulaClick();
+    });
+    blurOnClick(this.gpMenuHelpBtn, () => {
+      this.closeGamepadMenu();
+      this.openHelpModal();
+    });
+    blurOnClick(this.gpMenuResetBtn, () => {
+      this.closeGamepadMenu();
+      callbacks.onResetClick();
+    });
+    this.gamepadMenuModal.addEventListener('click', (e) => {
+      if (e.target === this.gamepadMenuModal) this.closeGamepadMenu();
+    });
+
     // 操作說明彈窗
     blurOnClick(this.helpCloseBtn, () => this.closeHelpModal());
     this.helpModal.addEventListener('click', (e) => {
@@ -255,32 +305,150 @@ export class HudController {
     });
   }
 
-  /** 是否有會阻擋遊戲輸入的彈窗開啟中（不含首屏以外的一般 HUD） */
+  /** 是否有會阻擋遊戲輸入的彈窗開啟中 */
   public isBlockingModalOpen(): boolean {
     return (
       !this.welcomeOverlay.classList.contains('is-hidden') ||
       !this.confirmModal.classList.contains('is-hidden') ||
       !this.helpModal.classList.contains('is-hidden') ||
-      !this.solvedModal.classList.contains('is-hidden')
+      !this.solvedModal.classList.contains('is-hidden') ||
+      !this.gamepadMenuModal.classList.contains('is-hidden')
     );
   }
 
-  /** 按 Esc 時依優先順序關閉彈窗；若無彈窗回傳 false 交給暫停邏輯處理 */
-  public closeTopModalOnEscape(): boolean {
-    if (!this.helpModal.classList.contains('is-hidden')) {
-      this.closeHelpModal();
-      return true;
+  /** 供手把判斷目前是否應進入選單導航模式（含暫停遮罩與所有彈窗） */
+  public isMenuNavigationActive(): boolean {
+    return (
+      this.isBlockingModalOpen() ||
+      !this.pauseOverlay.classList.contains('is-hidden')
+    );
+  }
+
+  /** 取得目前最上層開啟中的彈窗／遮罩（依優先順序） */
+  private getTopActiveMenuModal(): HTMLElement | null {
+    const ordered = [
+      this.confirmModal,
+      this.helpModal,
+      this.gamepadMenuModal,
+      this.pauseOverlay,
+      this.solvedModal,
+      this.welcomeOverlay,
+    ];
+    for (const modal of ordered) {
+      if (!modal.classList.contains('is-hidden')) return modal;
     }
+    return null;
+  }
+
+  private clearGamepadFocusHighlights(): void {
+    document.querySelectorAll('.is-gamepad-focus').forEach((el) => {
+      el.classList.remove('is-gamepad-focus');
+    });
+  }
+
+  /** 手把選單模式：十字鍵在最上層彈窗按鈕間移動焦點（SPEC §12 第 3 輪） */
+  public navigateActiveMenu(direction: 'prev' | 'next'): void {
+    const modal = this.getTopActiveMenuModal();
+    if (!modal) return;
+    const buttons = Array.from(
+      modal.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    ).filter((btn) => !btn.classList.contains('is-hidden'));
+    if (buttons.length === 0) return;
+
+    const currentHighlighted = buttons.findIndex((b) =>
+      b.classList.contains('is-gamepad-focus'),
+    );
+    if (currentHighlighted === -1) {
+      this.menuFocusIndex = direction === 'next' ? 0 : buttons.length - 1;
+    } else {
+      this.menuFocusIndex =
+        direction === 'next'
+          ? (currentHighlighted + 1) % buttons.length
+          : (currentHighlighted - 1 + buttons.length) % buttons.length;
+    }
+
+    this.clearGamepadFocusHighlights();
+    buttons[this.menuFocusIndex].classList.add('is-gamepad-focus');
+  }
+
+  /** 手把選單模式：✕ 確認觸發目前高亮按鈕 */
+  public confirmActiveMenu(): void {
+    const modal = this.getTopActiveMenuModal();
+    if (!modal) return;
+    const buttons = Array.from(
+      modal.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    ).filter((btn) => !btn.classList.contains('is-hidden'));
+    if (buttons.length === 0) return;
+
+    const target =
+      buttons.find((b) => b.classList.contains('is-gamepad-focus')) ?? buttons[0];
+    this.clearGamepadFocusHighlights();
+    target.click();
+  }
+
+  public openGamepadMenu(): void {
+    this.gamepadMenuModal.classList.remove('is-hidden');
+    this.menuFocusIndex = 0;
+    this.navigateActiveMenu('next');
+  }
+
+  public closeGamepadMenu(): void {
+    this.gamepadMenuModal.classList.add('is-hidden');
+    this.clearGamepadFocusHighlights();
+  }
+
+  /** 顯示輕量 Toast 通知（例如手把斷線提示，3.2 秒後自動淡出、不阻擋遊戲） */
+  public showToast(message: string, durationMs = 3200): void {
+    this.toastBannerEl.textContent = message;
+    this.toastBannerEl.classList.remove('is-hidden');
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = window.setTimeout(() => {
+      this.toastTimer = null;
+      this.toastBannerEl.classList.add('is-hidden');
+    }, durationMs);
+  }
+
+  /** 同步手把連線狀態、模式與層深（未連接時隱藏，hot-plug 才顯示） */
+  public syncGamepadStatus(status: GamepadStatusSnapshot): void {
+    if (!status.connected) {
+      this.gamepadStatusEl.classList.add('is-hidden');
+      this.clearGamepadFocusHighlights();
+      return;
+    }
+
+    this.gamepadStatusEl.classList.remove('is-hidden');
+    this.gamepadStatusEl.classList.toggle('is-menu', status.mode === 'menu');
+    const modeLabel = status.mode === 'menu' ? '選單模式' : '遊戲模式';
+    const rawHint = status.usedSonyRawRemap ? '·BT' : '';
+    this.gamepadStatusEl.textContent = `${status.name}${rawHint}｜${modeLabel}｜層深 ${status.layerLabel}`;
+  }
+
+  /** 按 Esc 或手把 ○ 時依優先順序關閉彈窗；若無彈窗回傳 false 交給暫停邏輯處理 */
+  public closeTopModalOnEscape(): boolean {
     if (!this.confirmModal.classList.contains('is-hidden')) {
       this.closeConfirmModal();
+      this.clearGamepadFocusHighlights();
+      return true;
+    }
+    if (!this.helpModal.classList.contains('is-hidden')) {
+      this.closeHelpModal();
+      this.clearGamepadFocusHighlights();
+      return true;
+    }
+    if (!this.gamepadMenuModal.classList.contains('is-hidden')) {
+      this.closeGamepadMenu();
       return true;
     }
     if (!this.solvedModal.classList.contains('is-hidden')) {
       this.closeSolvedModal();
+      this.clearGamepadFocusHighlights();
       return true;
     }
     if (!this.welcomeOverlay.classList.contains('is-hidden')) {
       this.closeWelcome();
+      this.clearGamepadFocusHighlights();
       return true;
     }
     return false;

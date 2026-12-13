@@ -53,6 +53,8 @@ export class SceneManager {
   private readonly shadowTexture: THREE.CanvasTexture;
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
   private readonly frameCallbacks = new Set<(now: number) => void>();
+  private readonly scratchOffset = new THREE.Vector3();
+  private readonly scratchSpherical = new THREE.Spherical();
   private rafId: number | null = null;
 
   constructor(container: HTMLElement) {
@@ -135,6 +137,43 @@ export class SceneManager {
 
   public add(object: THREE.Object3D): void {
     this.scene.add(object);
+  }
+
+  /** 以球座標增量旋轉相機視角（供手把左搖桿使用，與 OrbitControls 共用狀態不衝突） */
+  public orbitBy(deltaAzimuth: number, deltaPolar: number): void {
+    this.scratchOffset.copy(this.camera.position).sub(this.controls.target);
+    this.scratchSpherical.setFromVector3(this.scratchOffset);
+    this.scratchSpherical.theta -= deltaAzimuth;
+    this.scratchSpherical.phi = THREE.MathUtils.clamp(
+      this.scratchSpherical.phi - deltaPolar,
+      0.14,
+      Math.PI - 0.14,
+    );
+    this.scratchOffset.setFromSpherical(this.scratchSpherical);
+    this.camera.position.copy(this.controls.target).add(this.scratchOffset);
+    this.camera.lookAt(this.controls.target);
+  }
+
+  /** 依增量縮放相機距離（供手把右搖桿使用，受 minDistance / maxDistance 限制） */
+  public zoomBy(deltaDistance: number): void {
+    this.scratchOffset.copy(this.camera.position).sub(this.controls.target);
+    this.scratchSpherical.setFromVector3(this.scratchOffset);
+    this.scratchSpherical.radius = THREE.MathUtils.clamp(
+      this.scratchSpherical.radius + deltaDistance,
+      this.controls.minDistance,
+      this.controls.maxDistance,
+    );
+    this.scratchOffset.setFromSpherical(this.scratchSpherical);
+    this.camera.position.copy(this.controls.target).add(this.scratchOffset);
+    this.camera.lookAt(this.controls.target);
+  }
+
+  /** 將相機重設回預設 U/F/R 三面視角（供手把 L3 按下使用） */
+  public resetCameraView(): void {
+    this.controls.target.set(0, 0, 0);
+    this.camera.position.set(4.9, 4.0, 5.4);
+    this.camera.lookAt(0, 0, 0);
+    this.controls.update();
   }
 
   public onFrame(callback: (now: number) => void): void {
