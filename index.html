@@ -40,9 +40,11 @@
         <div class="top-actions">
           <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
           <button type="button" id="btn-formula" class="btn-ghost">學公式</button>
+          <button type="button" id="btn-coach" class="btn-ghost" aria-pressed="true" title="開啟／隱藏層先法即時公式提醒小幫手">提醒</button>
+          <button type="button" id="btn-dirpad" class="btn-ghost" aria-pressed="false" title="開啟面向自己的 18 方向直覺操控盤（免切內外層）">操控盤</button>
           <button type="button" id="btn-net" class="btn-ghost" aria-pressed="false" title="顯示即時 2D 六面展開圖（免轉視角看底面與背面）">展開圖</button>
           <button type="button" id="btn-stats" class="btn-ghost">成績</button>
-          <button type="button" id="btn-settings" class="btn-ghost" title="手把藍牙連線檢測、自訂鍵盤／手把與數字口訣設定">設定</button>
+          <button type="button" id="btn-settings" class="btn-ghost" title="外觀換色／換圖、手把藍牙檢測、自訂按鍵與數字口訣">外觀/設定</button>
           <button type="button" id="btn-colorblind" class="btn-ghost" aria-pressed="false" title="在六面貼紙加上 U/D/F/B/R/L 字母與圖案標記">色盲</button>
           <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
           <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
@@ -66,18 +68,26 @@
         <span>左鍵拖貼紙轉層・拖背景或右鍵轉視角・按空白鍵打亂</span>
       </div>
 
-      <!-- 底部公式歷史列（含鍵盤模式切換與層深度指示） -->
-      <section class="history-bar glass-panel" aria-label="公式歷史與鍵盤設定">
+      <!-- 常駐操控狀態膠囊（自由遊玩與公式教學模式全程顯示，含眼前正面色點與視角跟隨開關） -->
+      <div id="control-status-pill" class="control-status-pill glass-panel" aria-label="目前操控模式與眼前正面">
+        <button type="button" id="btn-cam-rel" class="chip-btn is-speed" title="開啟時手把與鍵盤自動以目前面向鏡頭最大面積的那一面為正面">
+          面向自己：開
+        </button>
+        <span id="facing-badge" class="facing-badge" title="目前依最大可見面積判定之眼前正面／上面／右面"></span>
+        <button type="button" id="btn-kb-mode" class="chip-btn" title="切換記號 / csTimer 競速 / 個人化自訂模式">
+          鍵盤：記號
+        </button>
+        <span id="layer-depth-badge" class="depth-badge tabular-nums" title="按數字鍵 1 / 2 / 3 切換層深度">
+          層深：1（外層）
+        </span>
+        <span id="gamepad-status" class="gamepad-badge is-hidden" title="PS5 DualSense 手把連線與模式狀態"></span>
+      </div>
+
+      <!-- 底部公式歷史列 -->
+      <section class="history-bar glass-panel" aria-label="公式歷史">
         <div class="history-meta">
           <span class="history-label">公式歷史</span>
           <span id="move-count" class="history-count tabular-nums">0 步</span>
-          <button type="button" id="btn-kb-mode" class="chip-btn" title="切換記號模式 / csTimer 競速模式">
-            鍵盤：記號
-          </button>
-          <span id="layer-depth-badge" class="depth-badge tabular-nums" title="按數字鍵 1 / 2 / 3 切換層深度">
-            層深：1（外層）
-          </span>
-          <span id="gamepad-status" class="gamepad-badge is-hidden" title="PS5 DualSense 手把連線與模式狀態"></span>
           <span id="solved-badge" class="status-badge is-solved">已還原</span>
         </div>
         <div id="history-list" class="history-list" role="log" aria-live="polite"></div>
@@ -86,13 +96,19 @@
       <!-- 左側公式學習路徑與教學播放器抽屜（階段 7） -->
       <aside id="formula-panel" class="formula-panel glass-panel is-hidden" aria-label="公式庫與互動教學"></aside>
 
-      <!-- 右上角即時 2D 六面展開圖（可開關，免翻轉即可瞄到底面與背面） -->
-      <aside id="net-card" class="net-card glass-panel is-hidden" aria-label="即時 2D 六面展開圖">
-        <div class="net-card-header">
-          <span>2D 六面展開圖</span>
-        </div>
-        <div id="net-svg-host" class="net-svg-host"></div>
-      </aside>
+      <!-- 右側工具直欄：即時公式提醒＋2D 六面展開圖＋18 方向直覺操控盤（互不重疊） -->
+      <div class="right-dock">
+        <aside id="coach-panel" class="coach-panel glass-panel" aria-label="層先法即時公式提醒"></aside>
+
+        <aside id="net-card" class="net-card glass-panel is-hidden" aria-label="即時 2D 六面展開圖">
+          <div class="net-card-header">
+            <span>2D 六面展開圖</span>
+          </div>
+          <div id="net-svg-host" class="net-svg-host"></div>
+        </aside>
+
+        <aside id="direction-pad" class="direction-pad glass-panel is-hidden" aria-label="18 方向直覺操控盤"></aside>
+      </div>
 
       <!-- 右下角方位指示器＋快速翻看底面控制列 -->
       <aside class="gizmo-card glass-panel" aria-label="方位指示器與快速視角">

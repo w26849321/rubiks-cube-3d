@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { CubeState } from '../core/CubeState';
+import {
+  DEFAULT_FACE_COLORS,
+  getContrastForeground,
+  hexToNumber,
+  type FaceColorMap,
+  type FaceImageMap,
+  type StickerImageMode,
+} from '../core/AppearanceConfig';
+import { CubeState, layerIndexFromCoord } from '../core/CubeState';
 import type { Axis, CubeSize, FaceColor, MoveCommand, Vec3Int } from '../core/types';
 
 export type { CubeSize };
@@ -74,8 +82,11 @@ const COLORBLIND_MARK_SPECS: Record<
   orange: { letter: 'L', fg: '#111827', pattern: 'diamond' },
 };
 
-/** 產生單色色盲友善標記貼圖（全方塊共用 6 張，零額外 draw call） */
-function createColorblindStickerTexture(color: FaceColor): THREE.CanvasTexture {
+/** 產生單色色盲友善標記貼圖（跟隨自訂配色動態產生，全方塊共用 6 張） */
+function createColorblindStickerTexture(
+  color: FaceColor,
+  bgHex: string,
+): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -83,29 +94,29 @@ function createColorblindStickerTexture(color: FaceColor): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    const bgHex = `#${FACE_COLOR_HEX[color].toString(16).padStart(6, '0')}`;
     const spec = COLORBLIND_MARK_SPECS[color];
+    const fg = getContrastForeground(bgHex);
 
     ctx.fillStyle = bgHex;
     ctx.fillRect(0, 0, size, size);
 
     // 細緻內框增強高對比識別
-    ctx.strokeStyle = spec.fg;
+    ctx.strokeStyle = fg;
     ctx.globalAlpha = 0.28;
     ctx.lineWidth = 4;
     ctx.strokeRect(10, 10, size - 20, size - 20);
     ctx.globalAlpha = 1;
 
     // 居中方位字母
-    ctx.fillStyle = spec.fg;
+    ctx.fillStyle = fg;
     ctx.font = '800 58px system-ui, -apple-system, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(spec.letter, size / 2, size / 2 - 4);
 
     // 下方小型幾何圖案（即使顛倒旋轉也能區分不同面）
-    ctx.fillStyle = spec.fg;
-    ctx.strokeStyle = spec.fg;
+    ctx.fillStyle = fg;
+    ctx.strokeStyle = fg;
     ctx.lineWidth = 4;
     const cx = size / 2;
     const cy = 99;
@@ -153,8 +164,38 @@ function createColorblindStickerTexture(color: FaceColor): THREE.CanvasTexture {
   return texture;
 }
 
-/** 建立圓角矩形貼紙幾何體，並將 UV 正規化至 [0, 1] 以正確對齊色盲標記貼圖 */
-function createRoundedStickerGeometry(size: number, radius: number, segments = 4): THREE.ShapeGeometry {
+/** 計算整面拼圖模式下，特定初始座標與貼紙法向量對應的 (col, rowFromBottom) 格位 */
+function getPuzzleTileIndices(
+  initialPos: Vec3Int,
+  localNormal: Vec3Int,
+  size: CubeSize,
+): { col: number; rowFromBottom: number } {
+  const ix = layerIndexFromCoord(initialPos[0], size);
+  const iy = layerIndexFromCoord(initialPos[1], size);
+  const iz = layerIndexFromCoord(initialPos[2], size);
+  const maxIdx = size - 1;
+
+  const [nx, ny, nz] = localNormal;
+  if (nz === 1) return { col: ix, rowFromBottom: iy }; // F (+Z)
+  if (nz === -1) return { col: maxIdx - ix, rowFromBottom: iy }; // B (-Z)
+  if (nx === 1) return { col: maxIdx - iz, rowFromBottom: iy }; // R (+X)
+  if (nx === -1) return { col: iz, rowFromBottom: iy }; // L (-X)
+  if (ny === 1) return { col: ix, rowFromBottom: maxIdx - iz }; // U (+Y)
+  return { col: ix, rowFromBottom: iz }; // D (-Y)
+}
+
+/** 建立圓角矩形貼紙幾何體，可指定 UV 子區間以支援整面拼圖切片 */
+function createRoundedStickerGeometry(
+  size: number,
+  radius: number,
+  segments = 4,
+  uvRange: { u0: number; u1: number; v0: number; v1: number } = {
+    u0: 0,
+    u1: 1,
+    v0: 0,
+    v1: 1,
+  },
+): THREE.ShapeGeometry {
   const half = size / 2;
   const r = Math.min(radius, half * 0.45);
   const shape = new THREE.Shape();
@@ -172,8 +213,12 @@ function createRoundedStickerGeometry(size: number, radius: number, segments = 4
   const geom = new THREE.ShapeGeometry(shape, segments);
   const pos = geom.attributes.position;
   const uv = geom.attributes.uv;
+  const uSpan = uvRange.u1 - uvRange.u0;
+  const vSpan = uvRange.v1 - uvRange.v0;
   for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, (pos.getX(i) + half) / size, (pos.getY(i) + half) / size);
+    const nu = (pos.getX(i) + half) / size;
+    const nv = (pos.getY(i) + half) / size;
+    uv.setXY(i, uvRange.u0 + nu * uSpan, uvRange.v0 + nv * vSpan);
   }
   uv.needsUpdate = true;
   return geom;
@@ -190,8 +235,11 @@ export class RubiksMesh {
   public readonly cubieCount: number;
 
   private readonly step: number;
+  private readonly stickerSize: number;
+  private readonly stickerRadius: number;
   private readonly bodyGeometry: RoundedBoxGeometry;
   private readonly stickerGeometry: THREE.ShapeGeometry;
+  private readonly puzzleTileGeometries = new Map<string, THREE.ShapeGeometry>();
   private readonly layerHighlightGeometry: THREE.BoxGeometry;
   private readonly targetOutlineGeometry: THREE.EdgesGeometry;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
@@ -199,6 +247,22 @@ export class RubiksMesh {
   private readonly targetOutlineMaterial: THREE.LineBasicMaterial;
   private readonly stickerMaterials: Record<FaceColor, THREE.MeshStandardMaterial>;
   private readonly colorblindTextures: Partial<Record<FaceColor, THREE.CanvasTexture>> = {};
+  private readonly imageTextures: Partial<Record<FaceColor, THREE.Texture>> = {};
+  private readonly stickerMeshesByColor: Record<
+    FaceColor,
+    Array<{ mesh: THREE.Mesh; col: number; rowFromBottom: number }>
+  > = {
+    white: [],
+    yellow: [],
+    green: [],
+    blue: [],
+    red: [],
+    orange: [],
+  };
+  private faceColors: FaceColorMap = { ...DEFAULT_FACE_COLORS };
+  private faceImages: FaceImageMap = {};
+  private stickerImageMode: StickerImageMode = 'puzzle';
+  private colorblindEnabled = false;
   private readonly cubieMap = new Map<number, THREE.Group>();
   private readonly layerOverlayMap = new Map<number, THREE.Mesh>();
   private readonly targetOutlineMap = new Map<number, THREE.LineSegments>();
@@ -217,12 +281,12 @@ export class RubiksMesh {
     this.step = totalExtent / this.size;
     const cubieSize = this.step * 0.945; // 保留 5.5% 黑色縫隙
     const bodyRadius = cubieSize * 0.1;
-    const stickerSize = cubieSize * 0.84; // 圓角貼紙略小於面，清楚露出黑框
-    const stickerRadius = stickerSize * 0.14;
+    this.stickerSize = cubieSize * 0.84; // 圓角貼紙略小於面，清楚露出黑框
+    this.stickerRadius = this.stickerSize * 0.14;
     const stickerOffset = cubieSize / 2 + 0.004;
 
     this.bodyGeometry = new RoundedBoxGeometry(cubieSize, cubieSize, cubieSize, 2, bodyRadius);
-    this.stickerGeometry = createRoundedStickerGeometry(stickerSize, stickerRadius);
+    this.stickerGeometry = createRoundedStickerGeometry(this.stickerSize, this.stickerRadius);
     this.layerHighlightGeometry = new THREE.BoxGeometry(
       cubieSize * 1.03,
       cubieSize * 1.03,
@@ -302,6 +366,16 @@ export class RubiksMesh {
           color: sticker.color,
           localNormal: sticker.localNormal,
         };
+        const tile = getPuzzleTileIndices(
+          cubie.initialPosition,
+          sticker.localNormal,
+          this.size,
+        );
+        this.stickerMeshesByColor[sticker.color].push({
+          mesh: stickerMesh,
+          col: tile.col,
+          rowFromBottom: tile.rowFromBottom,
+        });
         cubieGroup.add(stickerMesh);
       }
 
@@ -565,25 +639,149 @@ export class RubiksMesh {
     }
   }
 
+  private getPuzzleTileGeometry(col: number, rowFromBottom: number): THREE.ShapeGeometry {
+    const key = `${col},${rowFromBottom}`;
+    let geom = this.puzzleTileGeometries.get(key);
+    if (!geom) {
+      const n = this.size;
+      geom = createRoundedStickerGeometry(this.stickerSize, this.stickerRadius, 4, {
+        u0: col / n,
+        u1: (col + 1) / n,
+        v0: rowFromBottom / n,
+        v1: (rowFromBottom + 1) / n,
+      });
+      this.puzzleTileGeometries.set(key, geom);
+    }
+    return geom;
+  }
+
+  /** 套用自訂六面配色、表面圖片與貼圖模式（整面拼圖／單格重複） */
+  public applyAppearance(
+    faceColors: FaceColorMap,
+    faceImages: FaceImageMap,
+    imageMode: StickerImageMode,
+  ): void {
+    this.faceColors = { ...faceColors };
+    this.faceImages = { ...faceImages };
+    this.stickerImageMode = imageMode;
+
+    // 清除舊色盲快取以反映最新配色
+    for (const key of Object.keys(this.colorblindTextures) as FaceColor[]) {
+      this.colorblindTextures[key]?.dispose();
+      delete this.colorblindTextures[key];
+    }
+
+    this.refreshStickerVisuals();
+  }
+
   /** 切換色盲友善標記模式（SPEC §12 第 5 輪：貼紙印上 U/D/F/B/R/L 字母與幾何記號） */
   public setColorblindMode(enabled: boolean): void {
+    this.colorblindEnabled = enabled;
+    this.refreshStickerVisuals();
+  }
+
+  private refreshStickerVisuals(): void {
     const colors: FaceColor[] = ['white', 'yellow', 'green', 'blue', 'red', 'orange'];
+
     for (const color of colors) {
       const mat = this.stickerMaterials[color];
-      if (enabled) {
-        let tex = this.colorblindTextures[color];
-        if (!tex) {
-          tex = createColorblindStickerTexture(color);
-          this.colorblindTextures[color] = tex;
-        }
-        mat.map = tex;
-        mat.color.setHex(0xffffff);
-      } else {
-        mat.map = null;
-        mat.color.setHex(FACE_COLOR_HEX[color]);
+      const imgDataUrl = this.faceImages[color];
+      const bgHex = this.faceColors[color];
+      const entries = this.stickerMeshesByColor[color];
+
+      // 依是否使用圖片與模式切換貼紙 UV（整面拼圖 vs 單格重複／純色）
+      const usePuzzleUv = Boolean(imgDataUrl) && this.stickerImageMode === 'puzzle';
+      for (const entry of entries) {
+        entry.mesh.geometry = usePuzzleUv
+          ? this.getPuzzleTileGeometry(entry.col, entry.rowFromBottom)
+          : this.stickerGeometry;
       }
-      mat.needsUpdate = true;
+
+      if (imgDataUrl) {
+        this.loadFaceImageTexture(color, imgDataUrl, bgHex);
+      } else {
+        if (this.imageTextures[color]) {
+          this.imageTextures[color]?.dispose();
+          delete this.imageTextures[color];
+        }
+        if (this.colorblindEnabled) {
+          let tex = this.colorblindTextures[color];
+          if (!tex) {
+            tex = createColorblindStickerTexture(color, bgHex);
+            this.colorblindTextures[color] = tex;
+          }
+          mat.map = tex;
+          mat.color.setHex(0xffffff);
+        } else {
+          mat.map = null;
+          mat.color.setHex(hexToNumber(bgHex));
+        }
+        mat.needsUpdate = true;
+      }
     }
+  }
+
+  /** 將自訂圖片繪入帶淡色外框的 CanvasTexture（確保每面仍保有可辨識邊色與色盲標記） */
+  private loadFaceImageTexture(color: FaceColor, dataUrl: string, borderHex: string): void {
+    const img = new Image();
+    img.onload = () => {
+      // 確認載入完成時使用者尚未清除或更換該面圖片
+      if (this.faceImages[color] !== dataUrl) return;
+
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = borderHex;
+        ctx.fillRect(0, 0, size, size);
+
+        // 置中裁切（object-fit: cover）填入正方形貼圖
+        const scale = Math.max(size / img.width, size / img.height);
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
+
+        // 細緻外框保留原面色彩辨識度
+        ctx.strokeStyle = borderHex;
+        ctx.lineWidth = this.stickerImageMode === 'puzzle' ? 14 : 22;
+        ctx.strokeRect(0, 0, size, size);
+
+        if (this.colorblindEnabled) {
+          const spec = COLORBLIND_MARK_SPECS[color];
+          const n = this.stickerImageMode === 'puzzle' ? this.size : 1;
+          const tile = size / n;
+          ctx.font = `800 ${Math.round(tile * 0.28)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+              const cx = c * tile + tile / 2;
+              const cy = r * tile + tile / 2;
+              ctx.lineWidth = 6;
+              ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+              ctx.strokeText(spec.letter, cx, cy);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillText(spec.letter, cx, cy);
+            }
+          }
+        }
+      }
+
+      const nextTex = new THREE.CanvasTexture(canvas);
+      nextTex.colorSpace = THREE.SRGBColorSpace;
+      nextTex.needsUpdate = true;
+
+      this.imageTextures[color]?.dispose();
+      this.imageTextures[color] = nextTex;
+
+      const mat = this.stickerMaterials[color];
+      mat.map = nextTex;
+      mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
+    };
+    img.src = dataUrl;
   }
 
   /** 還原完成時播放柔和自轉一圈慶祝動畫（SPEC §12 第 4 輪） */
@@ -617,6 +815,9 @@ export class RubiksMesh {
     this.finishActiveAnimationImmediately();
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
+    for (const g of this.puzzleTileGeometries.values()) {
+      g.dispose();
+    }
     this.layerHighlightGeometry.dispose();
     this.targetOutlineGeometry.dispose();
     this.bodyMaterial.dispose();
@@ -626,6 +827,9 @@ export class RubiksMesh {
       mat.dispose();
     }
     for (const tex of Object.values(this.colorblindTextures)) {
+      tex?.dispose();
+    }
+    for (const tex of Object.values(this.imageTextures)) {
       tex?.dispose();
     }
   }

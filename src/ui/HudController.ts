@@ -1,7 +1,11 @@
+import type { FaceColorMap } from '../core/AppearanceConfig';
+import { getFaceCenterColor } from '../core/CubeCoach';
+import type { CubeState } from '../core/CubeState';
 import { formatElapsedMs, type GameSnapshot, type SolveSummary } from '../core/GameSession';
-import type { CubeSize } from '../core/types';
+import type { CubeSize, FaceColor } from '../core/types';
 import type { GamepadStatusSnapshot } from '../input/GamepadController';
 import type { KeyboardMode } from '../input/KeyboardMapper';
+import { normalToFaceInfo, type CameraCubeBasis } from '../scene/CameraRelativeMapper';
 
 const FIRST_HINT_STORAGE_KEY = 'rubiks_cube_seen_drag_hint_v1';
 const KB_MODE_STORAGE_KEY = 'rubiks_cube_kb_mode_v1';
@@ -75,6 +79,8 @@ export interface HudCallbacks {
   onCycleSize: () => void;
   onScrambleClick: () => void;
   onFormulaClick: () => void;
+  onToggleCoach: () => void;
+  onToggleDirPad: () => void;
   onToggleNet: () => void;
   onStatsClick: () => void;
   onSettingsClick: () => void;
@@ -84,6 +90,7 @@ export interface HudCallbacks {
   onResetClick: () => void;
   onResumeClick: () => void;
   onToggleKeyboardMode: () => void;
+  onToggleCameraRelative: () => void;
   onToggleBottomView: () => void;
   onFlipCubeUpsideDown: () => void;
   onResetCameraView: () => void;
@@ -103,6 +110,8 @@ export class HudController {
   private readonly moveCountEl: HTMLElement;
   private readonly scrambleBtn: HTMLButtonElement;
   private readonly formulaBtn: HTMLButtonElement;
+  private readonly coachBtn: HTMLButtonElement;
+  private readonly dirPadBtn: HTMLButtonElement;
   private readonly netBtn: HTMLButtonElement;
   private readonly statsBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
@@ -115,6 +124,8 @@ export class HudController {
   private readonly flipCubeBtn: HTMLButtonElement;
   private readonly viewResetBtn: HTMLButtonElement;
   private readonly kbModeBtn: HTMLButtonElement;
+  private readonly camRelBtn: HTMLButtonElement;
+  private readonly facingBadgeEl: HTMLElement;
   private readonly layerDepthBadgeEl: HTMLElement;
   private readonly gamepadStatusEl: HTMLElement;
   private readonly toastBannerEl: HTMLElement;
@@ -172,7 +183,12 @@ export class HudController {
   private confirmAction: (() => void) | null = null;
   private hasSeenDragHint: boolean;
   private toastTimer: number | null = null;
+  private depthFlashTimer: number | null = null;
+  private lastLayerDepthText = '';
   private menuFocusIndex = 0;
+  private notationFormatter: (sequence: string) => string = (seq) => seq;
+  private lastScrambleRaw = '';
+  private lastSolvedScrambleRaw = '';
 
   constructor(callbacks: HudCallbacks) {
     this.sizeButtons = Array.from(
@@ -182,6 +198,8 @@ export class HudController {
     this.moveCountEl = this.requireEl('hud-moves');
     this.scrambleBtn = this.requireEl<HTMLButtonElement>('btn-scramble');
     this.formulaBtn = this.requireEl<HTMLButtonElement>('btn-formula');
+    this.coachBtn = this.requireEl<HTMLButtonElement>('btn-coach');
+    this.dirPadBtn = this.requireEl<HTMLButtonElement>('btn-dirpad');
     this.netBtn = this.requireEl<HTMLButtonElement>('btn-net');
     this.statsBtn = this.requireEl<HTMLButtonElement>('btn-stats');
     this.settingsBtn = this.requireEl<HTMLButtonElement>('btn-settings');
@@ -194,6 +212,8 @@ export class HudController {
     this.flipCubeBtn = this.requireEl<HTMLButtonElement>('btn-flip-cube');
     this.viewResetBtn = this.requireEl<HTMLButtonElement>('btn-view-reset');
     this.kbModeBtn = this.requireEl<HTMLButtonElement>('btn-kb-mode');
+    this.camRelBtn = this.requireEl<HTMLButtonElement>('btn-cam-rel');
+    this.facingBadgeEl = this.requireEl('facing-badge');
     this.layerDepthBadgeEl = this.requireEl('layer-depth-badge');
     this.gamepadStatusEl = this.requireEl('gamepad-status');
     this.toastBannerEl = this.requireEl('toast-banner');
@@ -284,6 +304,8 @@ export class HudController {
       callbacks.onFormulaClick();
     });
 
+    blurOnClick(this.coachBtn, () => callbacks.onToggleCoach());
+    blurOnClick(this.dirPadBtn, () => callbacks.onToggleDirPad());
     blurOnClick(this.netBtn, () => callbacks.onToggleNet());
 
     blurOnClick(this.statsBtn, () => {
@@ -313,6 +335,7 @@ export class HudController {
 
     blurOnClick(this.helpBtn, () => this.openHelpModal());
     blurOnClick(this.kbModeBtn, () => callbacks.onToggleKeyboardMode());
+    blurOnClick(this.camRelBtn, () => callbacks.onToggleCameraRelative());
 
     // 首屏三入口
     blurOnClick(this.welcomePlayBtn, () => {
@@ -597,6 +620,68 @@ export class HudController {
     this.netBtn.setAttribute('aria-pressed', String(visible));
   }
 
+  public syncDirPadButton(visible: boolean): void {
+    this.dirPadBtn.classList.toggle('is-active-mode', visible);
+    this.dirPadBtn.setAttribute('aria-pressed', String(visible));
+  }
+
+  public syncCoachButton(visible: boolean): void {
+    this.coachBtn.classList.toggle('is-active-mode', visible);
+    this.coachBtn.setAttribute('aria-pressed', String(visible));
+  }
+
+  /** 設定全站記號轉換函式（WCA / 中文方向 / 自訂數字），並即時刷新打亂列與完成彈窗文字 */
+  public setNotationFormatter(formatter: (sequence: string) => string): void {
+    this.notationFormatter = formatter;
+    if (this.lastScrambleRaw) {
+      const formatted = this.notationFormatter(this.lastScrambleRaw);
+      this.scrambleTextEl.textContent = formatted;
+      this.scrambleTextEl.title =
+        formatted !== this.lastScrambleRaw ? `WCA：${this.lastScrambleRaw}` : '';
+    }
+    if (this.lastSolvedScrambleRaw) {
+      const formatted = this.notationFormatter(this.lastSolvedScrambleRaw);
+      this.solvedScrambleEl.textContent = formatted;
+      this.solvedScrambleEl.title =
+        formatted !== this.lastSolvedScrambleRaw ? `WCA：${this.lastSolvedScrambleRaw}` : '';
+    }
+  }
+
+  /** 同步「面向自己（視角跟隨）」開關與即時眼前正面／上面／右面色點（奇數階讀取實際中心色） */
+  public syncCameraRelative(
+    enabled: boolean,
+    basis: CameraCubeBasis,
+    faceColors: FaceColorMap,
+    state?: CubeState,
+  ): void {
+    this.camRelBtn.classList.toggle('is-speed', enabled);
+    this.camRelBtn.textContent = enabled ? '面向自己：開' : '面向自己：關';
+    this.facingBadgeEl.classList.toggle('is-hidden', !enabled);
+
+    const colorZh: Record<FaceColor, string> = {
+      white: '白',
+      yellow: '黃',
+      green: '綠',
+      blue: '藍',
+      red: '紅',
+      orange: '橙',
+    };
+    const resolveInfo = (v: CameraCubeBasis['viewFront']) => {
+      const base = normalToFaceInfo(v);
+      const liveColor = state ? getFaceCenterColor(state, base.face) : null;
+      const colorKey = liveColor ?? base.colorKey;
+      return { colorKey, zhName: colorZh[colorKey] };
+    };
+
+    const f = resolveInfo(basis.viewFront);
+    const u = resolveInfo(basis.viewUp);
+    const r = resolveInfo(basis.viewRight);
+    this.facingBadgeEl.innerHTML =
+      `<span>正面 <i class="facing-dot" style="background:${faceColors[f.colorKey]}"></i>${f.zhName}</span>` +
+      `<span>上 <i class="facing-dot" style="background:${faceColors[u.colorKey]}"></i>${u.zhName}</span>` +
+      `<span>右 <i class="facing-dot" style="background:${faceColors[r.colorKey]}"></i>${r.zhName}</span>`;
+  }
+
   public syncBottomViewButton(isBottom: boolean): void {
     this.viewBottomBtn.classList.toggle('is-active', isBottom);
     this.viewBottomBtn.textContent = isBottom ? '↕ 看頂面' : '↕ 看底面';
@@ -609,7 +694,15 @@ export class HudController {
     this.solvedSizeEl.textContent = `${summary.size}×${summary.size}`;
     this.solvedTimeEl.textContent = formatElapsedMs(summary.elapsedMs);
     this.solvedMovesEl.textContent = `${summary.moves} 步 (HTM)`;
-    this.solvedScrambleEl.textContent = summary.scrambleNotation || '—';
+    this.lastSolvedScrambleRaw = summary.scrambleNotation || '';
+    const formattedSolvedScramble = this.lastSolvedScrambleRaw
+      ? this.notationFormatter(this.lastSolvedScrambleRaw)
+      : '—';
+    this.solvedScrambleEl.textContent = formattedSolvedScramble;
+    this.solvedScrambleEl.title =
+      this.lastSolvedScrambleRaw && formattedSolvedScramble !== this.lastSolvedScrambleRaw
+        ? `WCA：${this.lastSolvedScrambleRaw}`
+        : '';
 
     if (statsMeta) {
       this.solvedMetaStatsEl.textContent = `目前 ${summary.size}×${summary.size} 最佳：${formatElapsedMs(statsMeta.bestMs)}　｜　ao5：${formatElapsedMs(statsMeta.ao5Ms)}`;
@@ -658,9 +751,13 @@ export class HudController {
       this.scrambleBtn.textContent = '打亂';
     }
 
-    // 打亂公式列
-    if (snapshot.scrambleNotation) {
-      this.scrambleTextEl.textContent = snapshot.scrambleNotation;
+    // 打亂公式列（依使用者記號模式即時轉換為 WCA / 中文 / 數字）
+    this.lastScrambleRaw = snapshot.scrambleNotation || '';
+    if (this.lastScrambleRaw) {
+      const formatted = this.notationFormatter(this.lastScrambleRaw);
+      this.scrambleTextEl.textContent = formatted;
+      this.scrambleTextEl.title =
+        formatted !== this.lastScrambleRaw ? `WCA：${this.lastScrambleRaw}` : '';
       this.scrambleBar.classList.remove('is-hidden');
     } else {
       this.scrambleBar.classList.add('is-hidden');
@@ -705,7 +802,19 @@ export class HudController {
         : size === 3 || (size === 5 && layerDepth === 3)
           ? '中層'
           : '內層';
-    this.layerDepthBadgeEl.textContent = `層深：${layerDepth}（${label}）`;
+    const nextText = `層深：${layerDepth}（${label}）`;
+    const changed = this.lastLayerDepthText !== '' && this.lastLayerDepthText !== nextText;
+    this.lastLayerDepthText = nextText;
+    this.layerDepthBadgeEl.textContent = nextText;
+
+    if (changed && isNotation) {
+      this.layerDepthBadgeEl.classList.add('is-flash');
+      if (this.depthFlashTimer !== null) window.clearTimeout(this.depthFlashTimer);
+      this.depthFlashTimer = window.setTimeout(() => {
+        this.depthFlashTimer = null;
+        this.layerDepthBadgeEl.classList.remove('is-flash');
+      }, 420);
+    }
   }
 
   /** 同步底部公式歷史列與 Undo/Redo 按鈕可用狀態 */

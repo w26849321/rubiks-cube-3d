@@ -1,4 +1,6 @@
 import './styles/theme.css';
+import type { AppearanceConfig } from './core/AppearanceConfig';
+import { CoachGuideTracker } from './core/CoachGuideTracker';
 import { CubeState, layerIndexFromCoord } from './core/CubeState';
 import { FORMULAS, type Formula } from './core/formulas';
 import { FormulaTrainer, type PlaybackSpeed, type TeachingMode } from './core/FormulaTrainer';
@@ -8,6 +10,7 @@ import { MoveHistory } from './core/MoveHistory';
 import { MoveQueue } from './core/MoveQueue';
 import { parseMoveToken } from './core/notation';
 import {
+  formatDisplaySequence,
   formatDisplayToken,
   type NotationDisplayMode,
   type NumericNotationMap,
@@ -24,11 +27,27 @@ import type { Axis, CubeSize, MoveCommand } from './core/types';
 import { getFormulaTargetCubieIds } from './core/validate';
 import { GamepadController } from './input/GamepadController';
 import { KeyboardMapper, type KeyboardMode } from './input/KeyboardMapper';
+import {
+  computeCameraCubeBasis,
+  remapMoveToCameraBasis,
+  resolveIntuitiveMove,
+  type CameraCubeBasis,
+} from './scene/CameraRelativeMapper';
 import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
 import { SceneManager, isWebGLAvailable } from './scene/SceneManager';
 import { CelebrationEffect, prefersReducedMotion } from './ui/CelebrationEffect';
+import {
+  CoachPanel,
+  loadSavedCoachVisible,
+  saveCoachVisible,
+} from './ui/CoachPanel';
+import {
+  DirectionPad,
+  loadSavedDirectionPadVisible,
+  saveDirectionPadVisible,
+} from './ui/DirectionPad';
 import {
   FormulaPanel,
   loadCompletedFormulaIds,
@@ -46,14 +65,18 @@ import {
 import { NetView, loadSavedNetVisible, saveNetVisible } from './ui/NetView';
 import {
   SettingsModal,
+  loadCameraRelativeKeyboard,
   loadCustomGamepadBindings,
   loadCustomKeyboardBindings,
   loadNotationDisplayMode,
   loadNumericNotationMap,
+  loadStoredAppearance,
+  saveCameraRelativeKeyboard,
   saveCustomGamepadBindings,
   saveCustomKeyboardBindings,
   saveNotationDisplayMode,
   saveNumericNotationMap,
+  saveStoredAppearance,
 } from './ui/SettingsModal';
 import {
   StatsModal,
@@ -96,6 +119,21 @@ function getLayerCubieIds(state: CubeState, command: MoveCommand | null): number
   return ids;
 }
 
+/** 套用背景色彩漸層或自訂背景圖片（帶柔和暗角保護介面可讀性） */
+function applyBackgroundAppearance(config: AppearanceConfig): void {
+  if (config.bgImage) {
+    document.body.style.backgroundImage = `linear-gradient(rgba(8, 12, 22, 0.36), rgba(8, 12, 22, 0.46)), url("${config.bgImage}")`;
+    document.body.style.backgroundSize = 'cover';
+    document.body.style.backgroundPosition = 'center';
+    document.body.style.backgroundRepeat = 'no-repeat';
+  } else {
+    document.body.style.backgroundImage = `radial-gradient(circle at 50% 45%, ${config.bgCenter} 0%, ${config.bgEdge} 100%)`;
+    document.body.style.backgroundSize = '';
+    document.body.style.backgroundPosition = '';
+    document.body.style.backgroundRepeat = '';
+  }
+}
+
 function bootstrap(): void {
   const appRoot = document.getElementById('app');
   const sceneContainer = document.getElementById('scene-container');
@@ -105,6 +143,8 @@ function bootstrap(): void {
   const settingsModalRoot = document.getElementById('settings-modal');
   const netCardRoot = document.getElementById('net-card');
   const netSvgHost = document.getElementById('net-svg-host');
+  const directionPadRoot = document.getElementById('direction-pad');
+  const coachPanelRoot = document.getElementById('coach-panel');
   const celebrationCanvas = document.getElementById('celebration-canvas') as HTMLCanvasElement | null;
 
   if (
@@ -116,6 +156,8 @@ function bootstrap(): void {
     !settingsModalRoot ||
     !netCardRoot ||
     !netSvgHost ||
+    !directionPadRoot ||
+    !coachPanelRoot ||
     !celebrationCanvas
   ) {
     throw new Error('找不到必要的畫面容器元素');
@@ -133,22 +175,39 @@ function bootstrap(): void {
   // 2. 自由遊玩狀態、成績紀錄與無障礙偏好（localStorage 安全容錯）
   const gameSession = new GameSession(3);
   const moveHistory = new MoveHistory();
+  const coachGuide = new CoachGuideTracker();
+  const pendingFreeMoveKinds: Array<'player' | 'undo'> = [];
   const celebrationEffect = new CelebrationEffect(celebrationCanvas);
   const netView = new NetView(netCardRoot, netSvgHost);
   let trialRecords: TrialRecord[] = loadStoredTrials();
   let colorblindMode = loadSavedColorblindMode();
   let celebrationEnabled = loadSavedCelebrationEnabled();
+  let appearance: AppearanceConfig = loadStoredAppearance();
+  let cameraRelativeControls = loadCameraRelativeKeyboard();
+  let currentCameraBasis: CameraCubeBasis = computeCameraCubeBasis(sceneManager.camera);
+  let lastBasisKey = '';
   let customKbBindings: CustomKeyboardBindings = loadCustomKeyboardBindings();
   let customGpBindings: CustomGamepadBindings = loadCustomGamepadBindings();
+  let isGamepadConnected = false;
+  let lastGamepadLayerLabel = '';
+  const initialKbMode = loadSavedKeyboardMode();
   let notationDisplayMode: NotationDisplayMode = loadNotationDisplayMode();
   let numericNotationMap: NumericNotationMap = loadNumericNotationMap();
 
   let freeCubeState = new CubeState(3);
   let activeCubeState: CubeState = freeCubeState;
   let rubiksMesh = new RubiksMesh(activeCubeState);
+  rubiksMesh.applyAppearance(
+    appearance.faceColors,
+    appearance.faceImages,
+    appearance.stickerImageMode,
+  );
   rubiksMesh.setColorblindMode(colorblindMode);
+  gizmo.setFaceColors(appearance.faceColors);
+  netView.setFaceColors(appearance.faceColors);
   netView.setColorblind(colorblindMode);
   netView.setVisible(loadSavedNetVisible(), activeCubeState);
+  applyBackgroundAppearance(appearance);
   sceneManager.add(rubiksMesh.group);
 
   let teachingActive = false;
@@ -162,6 +221,8 @@ function bootstrap(): void {
   let hud: HudController;
   // eslint-disable-next-line prefer-const
   let formulaPanel: FormulaPanel;
+  // eslint-disable-next-line prefer-const
+  let coachPanel: CoachPanel;
   // eslint-disable-next-line prefer-const
   let statsModal: StatsModal;
   // eslint-disable-next-line prefer-const
@@ -219,6 +280,20 @@ function bootstrap(): void {
     );
   };
 
+  const renderCoachView = (): void => {
+    coachPanel.render(coachGuide.getSnapshot(freeCubeState), freeCubeState);
+  };
+
+  /** 全站記號顯示格式變更時，一次同步打亂列、歷史列、完成彈窗、教學面板與即時提醒 */
+  const syncAllNotationDisplays = (): void => {
+    hud.setNotationFormatter((seq) =>
+      formatDisplaySequence(seq, notationDisplayMode, numericNotationMap),
+    );
+    syncHistoryHud(freeCubeState.isSolved());
+    formulaPanel.render();
+    renderCoachView();
+  };
+
   const updateTeachingHighlights = (): void => {
     if (!teachingActive || !teachingCubeState) {
       rubiksMesh.clearTeachingHighlights();
@@ -241,13 +316,22 @@ function bootstrap(): void {
       onAbortActiveAnimation: () => {
         rubiksMesh.finishActiveAnimationImmediately();
       },
-      onMoveSettled: (_command, currentState, flushing) => {
+      onMoveSettled: (command, currentState, flushing) => {
         if (!flushing) {
           rubiksMesh.syncFromState(currentState);
           netView.render(currentState);
+          syncFacingBadge(true);
         }
         if (gameSession.getPhase() === 'SCRAMBLING') {
           return;
+        }
+        const moveKind = pendingFreeMoveKinds.shift() ?? 'player';
+        const guideSnap =
+          moveKind === 'undo'
+            ? coachGuide.onUndoMove(command, currentState)
+            : coachGuide.onPlayerMove(command, currentState);
+        if (!flushing) {
+          coachPanel.render(guideSnap, currentState);
         }
         const isSolved = currentState.isSolved();
         syncHistoryHud(isSolved);
@@ -278,11 +362,15 @@ function bootstrap(): void {
       onQueueDrained: (currentState) => {
         rubiksMesh.syncFromState(currentState);
         netView.render(currentState);
+        syncFacingBadge(true);
         if (gameSession.getPhase() === 'SCRAMBLING') {
           gameSession.finishScramble();
+          pendingFreeMoveKinds.length = 0;
+          coachGuide.syncFromScratch(currentState);
           syncHistoryHud(currentState.isSolved());
           hud.syncSession(gameSession.getSnapshot(performance.now()));
         }
+        renderCoachView();
       },
     });
 
@@ -326,6 +414,11 @@ function bootstrap(): void {
       sceneManager.scene.remove(rubiksMesh.group);
       rubiksMesh.dispose();
       rubiksMesh = new RubiksMesh(state);
+      rubiksMesh.applyAppearance(
+        appearance.faceColors,
+        appearance.faceImages,
+        appearance.stickerImageMode,
+      );
       rubiksMesh.setColorblindMode(colorblindMode);
       sceneManager.add(rubiksMesh.group);
     } else {
@@ -371,8 +464,15 @@ function bootstrap(): void {
     formulaPanel.render();
   };
 
-  const enterTeachingMode = (): void => {
-    if (teachingActive) return;
+  const enterTeachingMode = (targetFormula?: Formula): void => {
+    if (teachingActive) {
+      if (targetFormula) {
+        formulaPanel.setActiveLevel(targetFormula.level);
+        formulaPanel.clearFollowFeedback();
+        loadTeachingFormula(targetFormula);
+      }
+      return;
+    }
 
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
@@ -384,10 +484,10 @@ function bootstrap(): void {
 
     teachingActive = true;
     hud.setTeachingModeActive(true);
-    formulaPanel.open();
-
     const initialFormula =
-      trainer.getFormula() ?? trainer.getRecommendedNext(FORMULAS) ?? FORMULAS[0];
+      targetFormula ?? trainer.getFormula() ?? trainer.getRecommendedNext(FORMULAS) ?? FORMULAS[0];
+    formulaPanel.setActiveLevel(initialFormula.level);
+    formulaPanel.open();
     loadTeachingFormula(initialFormula);
   };
 
@@ -415,6 +515,7 @@ function bootstrap(): void {
     gamepadController.syncForSize();
     syncHistoryHud(freeCubeState.isSolved());
     hud.syncSession(gameSession.getSnapshot(performance.now()));
+    renderCoachView();
   };
 
   const handleToggleFormulaMode = (): void => {
@@ -436,10 +537,16 @@ function bootstrap(): void {
         activeQueue.enqueue(command, { durationMs: 150 });
         break;
 
-      case 'half_turn_progress':
-        formulaPanel.setFollowFeedback(`再轉一次完成 ${evalRes.expectedNotation}（1/2）`);
+      case 'half_turn_progress': {
+        const displayExpected = formatDisplayToken(
+          evalRes.expectedNotation,
+          notationDisplayMode,
+          numericNotationMap,
+        );
+        formulaPanel.setFollowFeedback(`再轉一次完成 ${displayExpected}（1/2）`);
         activeQueue.enqueue(command, { durationMs: 130 });
         break;
+      }
 
       case 'half_turn_cancelled':
         formulaPanel.setFollowFeedback(null);
@@ -493,6 +600,7 @@ function bootstrap(): void {
     celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
+    pendingFreeMoveKinds.length = 0;
     moveHistory.clear();
 
     freeCubeState = new CubeState(nextSize);
@@ -501,11 +609,13 @@ function bootstrap(): void {
     activeQueue = freeQueue;
 
     gameSession.reset(nextSize);
+    coachGuide.syncFromScratch(freeCubeState);
     const clampedDepth = keyboardMapper.setLayerDepth(keyboardMapper.getLayerDepth());
     hud.syncKeyboardStatus(keyboardMapper.getMode(), clampedDepth, nextSize);
     gamepadController.syncForSize();
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
+    renderCoachView();
   };
 
   const executeReset = (): void => {
@@ -513,6 +623,7 @@ function bootstrap(): void {
     celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
+    pendingFreeMoveKinds.length = 0;
     moveHistory.clear();
 
     freeCubeState.reset();
@@ -521,8 +632,10 @@ function bootstrap(): void {
     netView.render(freeCubeState);
 
     gameSession.reset(freeCubeState.size);
+    coachGuide.syncFromScratch(freeCubeState);
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
+    renderCoachView();
   };
 
   const executeScramble = (): void => {
@@ -530,6 +643,7 @@ function bootstrap(): void {
     celebrationEffect.stop();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
+    pendingFreeMoveKinds.length = 0;
     moveHistory.clear();
 
     freeCubeState.reset();
@@ -629,6 +743,7 @@ function bootstrap(): void {
     gameSession.onPlayerMoveStarted(command, now, source);
     hud.syncSession(gameSession.getSnapshot(now));
     syncHistoryHud(freeCubeState.isSolved());
+    pendingFreeMoveKinds.push('player');
     freeQueue.enqueue(command);
   };
 
@@ -655,6 +770,7 @@ function bootstrap(): void {
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
     syncHistoryHud(freeCubeState.isSolved());
+    pendingFreeMoveKinds.push('undo');
     freeQueue.enqueue(undone.inverseCommand, { durationMs: 115 });
   };
 
@@ -666,6 +782,7 @@ function bootstrap(): void {
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
     syncHistoryHud(freeCubeState.isSolved());
+    pendingFreeMoveKinds.push('player');
     freeQueue.enqueue(redone.command, { durationMs: 115 });
   };
 
@@ -676,6 +793,8 @@ function bootstrap(): void {
     keyboardMapper.setMode(nextMode);
     saveKeyboardMode(nextMode);
     hud.syncKeyboardStatus(nextMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+    renderCoachView();
+    formulaPanel.render();
   };
 
   const handleToggleColorblind = (): void => {
@@ -691,6 +810,126 @@ function bootstrap(): void {
     saveNetVisible(next);
     netView.setVisible(next, activeCubeState);
     hud.syncNetButton(next);
+  };
+
+  const directionPad = new DirectionPad(directionPadRoot, (dirId) => {
+    if (!canPlayerTurnCube() || dragController.isDragging) return;
+    const cmd = resolveIntuitiveMove(dirId, currentCameraBasis, activeCubeState.size);
+    handlePlayerMove(cmd, 'mouse');
+  });
+  directionPad.setVisible(loadSavedDirectionPadVisible());
+
+  const handleToggleDirPad = (): void => {
+    const next = !directionPad.isVisible();
+    saveDirectionPadVisible(next);
+    directionPad.setVisible(next);
+    hud.syncDirPadButton(next);
+  };
+
+  const handleToggleCoach = (): void => {
+    const next = !coachPanel.isVisible();
+    saveCoachVisible(next);
+    coachPanel.setVisible(next, coachGuide.getSnapshot(freeCubeState), freeCubeState);
+    hud.syncCoachButton(next);
+  };
+
+  const getControlHintContext = () => {
+    const gpPreset = gamepadController
+      ? gamepadController.getCurrentLayerPreset()
+      : { depth: 1, wide: false, label: '1（外層）' };
+    return {
+      gamepadConnected: isGamepadConnected,
+      gamepadBindings: customGpBindings,
+      gamepadDepth: gpPreset.depth,
+      gamepadWide: gpPreset.wide,
+      keyboardMode: keyboardMapper ? keyboardMapper.getMode() : initialKbMode,
+      keyboardDepth: keyboardMapper ? keyboardMapper.getLayerDepth() : 1,
+      keyboardBindings: customKbBindings,
+      onSyncLayerForMove: (depth: number, wide: boolean) => {
+        if (gamepadController) {
+          gamepadController.setLayerPreset(depth, wide);
+        }
+        if (keyboardMapper) {
+          const clamped = keyboardMapper.setLayerDepth(depth);
+          hud.syncKeyboardStatus(keyboardMapper.getMode(), clamped, activeCubeState.size);
+        }
+        renderCoachView();
+        formulaPanel.render();
+      },
+    };
+  };
+
+  coachPanel = new CoachPanel(coachPanelRoot, {
+    getNotationDisplayMode: () => notationDisplayMode,
+    getNumericNotationMap: () => numericNotationMap,
+    getCameraRelativeContext: () => ({
+      enabled: cameraRelativeControls,
+      basis: currentCameraBasis,
+    }),
+    getControlHintContext,
+    onNotationDisplayModeChange: (mode) => {
+      notationDisplayMode = mode;
+      saveNotationDisplayMode(mode);
+      syncAllNotationDisplays();
+    },
+    onOpenFormulaInTrainer: (formula) => {
+      enterTeachingMode(formula);
+    },
+    onUndoMistake: handleUndo,
+    onReplanGuide: () => {
+      coachGuide.syncFromScratch(freeCubeState);
+      renderCoachView();
+    },
+    onClose: () => {
+      saveCoachVisible(false);
+      coachPanel.setVisible(false);
+      hud.syncCoachButton(false);
+    },
+  });
+  coachGuide.syncFromScratch(freeCubeState);
+  coachPanel.setVisible(loadSavedCoachVisible(), coachGuide.getSnapshot(freeCubeState), freeCubeState);
+
+  const basisKey = (b: CameraCubeBasis): string =>
+    `${b.viewFront.join(',')}|${b.viewUp.join(',')}|${b.viewRight.join(',')}`;
+
+  const syncFacingBadge = (force = false): void => {
+    const nextBasis = computeCameraCubeBasis(sceneManager.camera, currentCameraBasis);
+    const key = basisKey(nextBasis);
+    if (!force && key === lastBasisKey) return;
+    currentCameraBasis = nextBasis;
+    lastBasisKey = key;
+    hud.syncCameraRelative(
+      cameraRelativeControls,
+      currentCameraBasis,
+      appearance.faceColors,
+      activeCubeState,
+    );
+    if (!teachingActive && coachPanel) {
+      renderCoachView();
+    }
+  };
+
+  const applyNewAppearance = (next: AppearanceConfig): void => {
+    appearance = next;
+    const saved = saveStoredAppearance(next);
+    if (!saved) {
+      hud.showToast('圖片較大，本次會話已套用但超出瀏覽器儲存上限');
+    }
+    rubiksMesh.applyAppearance(
+      next.faceColors,
+      next.faceImages,
+      next.stickerImageMode,
+    );
+    gizmo.setFaceColors(next.faceColors);
+    netView.setFaceColors(next.faceColors, activeCubeState);
+    applyBackgroundAppearance(next);
+    syncFacingBadge(true);
+  };
+
+  const handleToggleCameraRelative = (): void => {
+    cameraRelativeControls = !cameraRelativeControls;
+    saveCameraRelativeKeyboard(cameraRelativeControls);
+    syncFacingBadge(true);
   };
 
   const handleToggleBottomView = (): void => {
@@ -722,32 +961,47 @@ function bootstrap(): void {
     },
     onScrambleClick: handleScrambleAction,
     onFormulaClick: handleToggleFormulaMode,
+    onToggleCoach: handleToggleCoach,
+    onToggleDirPad: handleToggleDirPad,
     onToggleNet: handleToggleNet,
     onStatsClick: () => statsModal.open(freeCubeState.size),
-    onSettingsClick: () => settingsModal.open('gamepad-diag'),
+    onSettingsClick: () => settingsModal.open('appearance'),
     onToggleColorblind: handleToggleColorblind,
     onUndoClick: handleUndo,
     onRedoClick: handleRedo,
     onResetClick: handleResetAction,
     onResumeClick: handleTogglePause,
     onToggleKeyboardMode: handleToggleKeyboardMode,
+    onToggleCameraRelative: handleToggleCameraRelative,
     onToggleBottomView: handleToggleBottomView,
     onFlipCubeUpsideDown: handleFlipCubeUpsideDown,
     onResetCameraView: handleResetCameraView,
   });
 
   settingsModal = new SettingsModal(settingsModalRoot, {
+    getAppearance: () => appearance,
+    onAppearanceChange: applyNewAppearance,
+    getCameraRelativeKeyboard: () => cameraRelativeControls,
+    onCameraRelativeKeyboardChange: (enabled) => {
+      cameraRelativeControls = enabled;
+      saveCameraRelativeKeyboard(enabled);
+      syncFacingBadge(true);
+    },
     getKeyboardMode: () => keyboardMapper.getMode(),
     onKeyboardModeChange: (mode) => {
       keyboardMapper.setMode(mode);
       saveKeyboardMode(mode);
       hud.syncKeyboardStatus(mode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+      renderCoachView();
+      formulaPanel.render();
     },
     getKeyboardBindings: () => customKbBindings,
     onKeyboardBindingsChange: (bindings) => {
       customKbBindings = bindings;
       saveCustomKeyboardBindings(bindings);
       keyboardMapper.setCustomBindings(bindings);
+      renderCoachView();
+      formulaPanel.render();
     },
     setKeyboardSuspended: (s) => keyboardMapper.setSuspended(s),
     getGamepadBindings: () => customGpBindings,
@@ -755,6 +1009,8 @@ function bootstrap(): void {
       customGpBindings = bindings;
       saveCustomGamepadBindings(bindings);
       gamepadController.setCustomBindings(bindings);
+      renderCoachView();
+      formulaPanel.render();
     },
     setGamepadCapture: (cb) => gamepadController.setButtonCapture(cb),
     getGamepadDiagnostics: () => gamepadController.getDiagnosticSnapshot(),
@@ -763,15 +1019,13 @@ function bootstrap(): void {
     onNotationDisplayModeChange: (mode) => {
       notationDisplayMode = mode;
       saveNotationDisplayMode(mode);
-      syncHistoryHud(freeCubeState.isSolved());
-      formulaPanel.render();
+      syncAllNotationDisplays();
     },
     getNumericNotationMap: () => numericNotationMap,
     onNumericNotationMapChange: (map) => {
       numericNotationMap = map;
       saveNumericNotationMap(map);
-      syncHistoryHud(freeCubeState.isSolved());
-      formulaPanel.render();
+      syncAllNotationDisplays();
     },
     onClose: () => {},
   });
@@ -871,11 +1125,11 @@ function bootstrap(): void {
     },
     getNotationDisplayMode: () => notationDisplayMode,
     getNumericNotationMap: () => numericNotationMap,
+    getControlHintContext,
     onNotationDisplayModeChange: (mode) => {
       notationDisplayMode = mode;
       saveNotationDisplayMode(mode);
-      syncHistoryHud(freeCubeState.isSolved());
-      formulaPanel.render();
+      syncAllNotationDisplays();
     },
     onOpenNumericSettings: () => settingsModal.open('notation'),
   });
@@ -892,10 +1146,14 @@ function bootstrap(): void {
   dragController.attach();
 
   // 5. 鍵盤輸入
-  const initialKbMode = loadSavedKeyboardMode();
   keyboardMapper = new KeyboardMapper({
     getSize: () => activeCubeState.size,
-    onMove: (cmd) => handlePlayerMove(cmd, 'keyboard'),
+    onMove: (cmd) => {
+      const finalCmd = cameraRelativeControls
+        ? remapMoveToCameraBasis(cmd, currentCameraBasis, activeCubeState.size)
+        : cmd;
+      handlePlayerMove(finalCmd, 'keyboard');
+    },
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
@@ -903,6 +1161,8 @@ function bootstrap(): void {
     onToggleBottomView: handleToggleBottomView,
     onLayerDepthChange: (depth) => {
       hud.syncKeyboardStatus(keyboardMapper.getMode(), depth, activeCubeState.size);
+      renderCoachView();
+      formulaPanel.render();
     },
     onEscape: () => {
       if (settingsModal.isOpen()) {
@@ -927,7 +1187,13 @@ function bootstrap(): void {
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
     canAcceptRepeat: () => activeQueue.pendingCount < 2,
     isMenuActive: () => hud.isMenuNavigationActive(),
-    onMove: (cmd) => handlePlayerMove(cmd, 'gamepad'),
+    onMove: (cmd) => {
+      // 全面套用「面向自己（最大面積正面）」換算：轉到哪一面，△/✕/□/○/R1/L1 就轉眼前對應面
+      const finalCmd = cameraRelativeControls
+        ? remapMoveToCameraBasis(cmd, currentCameraBasis, activeCubeState.size)
+        : cmd;
+      handlePlayerMove(finalCmd, 'gamepad');
+    },
     onScramble: handleScrambleAction,
     onUndo: handleUndo,
     onOrbit: (dAzimuth, dPolar) => {
@@ -967,7 +1233,17 @@ function bootstrap(): void {
         handleTogglePause();
       }
     },
-    onStatusChange: (status) => hud.syncGamepadStatus(status),
+    onStatusChange: (status) => {
+      const prevConnected = isGamepadConnected;
+      const prevLayer = lastGamepadLayerLabel;
+      isGamepadConnected = status.connected;
+      lastGamepadLayerLabel = status.layerLabel;
+      hud.syncGamepadStatus(status);
+      if (prevConnected !== isGamepadConnected || prevLayer !== status.layerLabel) {
+        renderCoachView();
+        formulaPanel.render();
+      }
+    },
     onDisconnected: (name) => {
       // 手把斷線僅跳輕量提示，絕不中斷目前計時或遊戲（SPEC §12 第 5 輪）
       hud.showToast(`${name} 已斷線，可改用滑鼠或鍵盤繼續遊戲`);
@@ -977,12 +1253,20 @@ function bootstrap(): void {
 
   hud.syncColorblindButton(colorblindMode);
   hud.syncNetButton(netView.isVisible());
+  hud.syncDirPadButton(directionPad.isVisible());
+  hud.syncCoachButton(coachPanel.isVisible());
+  hud.setNotationFormatter((seq) =>
+    formatDisplaySequence(seq, notationDisplayMode, numericNotationMap),
+  );
   hud.syncKeyboardStatus(initialKbMode, keyboardMapper.getLayerDepth(), activeCubeState.size);
+  syncFacingBadge(true);
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
+  renderCoachView();
 
   // 7. 主渲染迴圈
   sceneManager.onFrame((now) => {
+    syncFacingBadge(false);
     gamepadController.poll(now);
     settingsModal.updateLiveDiagnostics();
     rubiksMesh.updateAnimation(now);

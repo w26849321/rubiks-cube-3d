@@ -68,6 +68,35 @@ describe('GamepadController PS5 DualSense 手把核心邏輯', () => {
     expect(state.buttons.touchpad).toBe(true);
     expect(state.buttons.dpadUp).toBe(true);
     expect(state.buttons.dpadDown).toBe(false);
+
+    // 藍牙 Raw HID 若僅透過 axes[3]/axes[4] (-1..+1) 回報 L2/R2，亦能正確觸發 R2 180°
+    const rawAxesRest = [0, 0, 0, -1, -1, 0, 0, 0, 0, 1.3];
+    const rawAxesR2Pressed = [0, 0, 0, -1, 0.8, 0, 0, 0, 0, 1.3];
+    const idleState = normalizeDualSenseState(
+      {
+        id: '054c-0ce6-DualSense Wireless Controller',
+        index: 0,
+        connected: true,
+        mapping: '',
+        buttons: Array.from({ length: 14 }, () => ({ pressed: false, value: 0 })),
+        axes: rawAxesRest,
+      },
+      { l2: true, r2: true },
+    );
+    expect(idleState.buttons.r2).toBe(false);
+    const r2State = normalizeDualSenseState(
+      {
+        id: '054c-0ce6-DualSense Wireless Controller',
+        index: 0,
+        connected: true,
+        mapping: '',
+        buttons: Array.from({ length: 14 }, () => ({ pressed: false, value: 0 })),
+        axes: rawAxesR2Pressed,
+      },
+      { l2: true, r2: true },
+    );
+    expect(r2State.buttons.r2).toBe(true);
+    expect(r2State.buttons.l2).toBe(false);
   });
 
   it('面轉鍵搭配 L2（逆時針）、R2（180°）與 4×4/5×5 寬層／內層皆產出正確 MoveCommand', () => {

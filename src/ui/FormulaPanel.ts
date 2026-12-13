@@ -11,6 +11,12 @@ import type {
   TeachingMode,
 } from '../core/FormulaTrainer';
 import {
+  formatGamepadButtonForMove,
+  formatKeyboardKeyForMove,
+  getLayerSwitchInstruction,
+  getMoveLayerRequirement,
+} from '../core/KeyBindings';
+import {
   formatDisplaySequence,
   formatDisplayToken,
   type NotationDisplayMode,
@@ -18,6 +24,8 @@ import {
 } from '../core/notationDisplay';
 import type { FaceColor } from '../core/types';
 import { computeTopFaceDiagram } from '../core/validate';
+import type { ControlHintContext } from './CoachPanel';
+import { renderControlLabelHtml } from './gamepadIcons';
 
 const COMPLETED_STORAGE_KEY = 'rubiks_cube_completed_formulas_v1';
 
@@ -122,6 +130,7 @@ export interface FormulaPanelCallbacks {
   onUndoMistake: () => void;
   getNotationDisplayMode: () => NotationDisplayMode;
   getNumericNotationMap: () => NumericNotationMap;
+  getControlHintContext: () => ControlHintContext;
   onNotationDisplayModeChange: (mode: NotationDisplayMode) => void;
   onOpenNumericSettings: () => void;
 }
@@ -166,6 +175,10 @@ export class FormulaPanel {
   public close(): void {
     this.isOpen = false;
     this.root.classList.add('is-hidden');
+  }
+
+  public setActiveLevel(level: FormulaLevel): void {
+    this.activeLevel = level;
   }
 
   public setFollowFeedback(message: string | null, justCompleted = false): void {
@@ -371,7 +384,12 @@ export class FormulaPanel {
 
     const displayMode = this.callbacks.getNotationDisplayMode();
     const numericMap = this.callbacks.getNumericNotationMap();
+    const ctrlCtx = this.callbacks.getControlHintContext();
     const fmt = (tok: string): string => formatDisplayToken(tok, displayMode, numericMap);
+    const fmtBtn = (tok: string): string =>
+      ctrlCtx.gamepadConnected
+        ? `🎮 ${formatGamepadButtonForMove(tok, ctrlCtx.gamepadBindings)}`
+        : `⌨ ${formatKeyboardKeyForMove(tok, ctrlCtx.keyboardMode, ctrlCtx.keyboardBindings)}`;
 
     // 步驟條高亮
     const stepStrip = document.createElement('div');
@@ -386,9 +404,7 @@ export class FormulaPanel {
             : 'fp-step';
       chip.className = cls;
       chip.textContent = fmt(step.notation);
-      if (displayMode !== 'wca') {
-        chip.title = `WCA 記號：${step.notation}`;
-      }
+      chip.title = `WCA：${step.notation}｜操作：${fmtBtn(step.notation)}`;
       stepStrip.appendChild(chip);
     });
     card.appendChild(stepStrip);
@@ -496,7 +512,18 @@ export class FormulaPanel {
         if (this.followMessage) {
           msg.textContent = this.followMessage;
         } else if (expectedNext) {
-          msg.innerHTML = `請用手轉或鍵盤執行：<strong>${fmt(expectedNext.notation)}</strong>（整顆 y 旋轉不判錯）`;
+          const activeDevice = ctrlCtx.gamepadConnected ? 'gamepad' : 'keyboard';
+          const req = getMoveLayerRequirement(expectedNext.notation, formula.size);
+          const sw = getLayerSwitchInstruction(req, formula.size, activeDevice, {
+            gamepadDepth: ctrlCtx.gamepadDepth,
+            gamepadWide: ctrlCtx.gamepadWide,
+            keyboardMode: ctrlCtx.keyboardMode,
+            keyboardDepth: ctrlCtx.keyboardDepth,
+          });
+          const layerNotice = sw
+            ? `<span class="fp-layer-warn">⚠️ ${sw.fullMessage}</span>`
+            : '';
+          msg.innerHTML = `${layerNotice}請執行：<strong>${fmt(expectedNext.notation)}</strong> <kbd class="fp-key-pill">${renderControlLabelHtml(fmtBtn(expectedNext.notation))}</kbd>（整顆 y 旋轉不判錯）`;
         }
         followBox.appendChild(msg);
       }

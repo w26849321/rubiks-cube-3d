@@ -1,22 +1,18 @@
+import {
+  DEFAULT_FACE_COLORS,
+  getContrastForeground,
+  type FaceColorMap,
+} from '../core/AppearanceConfig';
 import type { CubeState } from '../core/CubeState';
 import type { Face, FaceColor } from '../core/types';
 
-const NET_COLOR_HEX: Record<FaceColor, string> = {
-  white: '#f5f7fa',
-  yellow: '#ffd500',
-  green: '#009b48',
-  blue: '#0051ba',
-  red: '#c41e3a',
-  orange: '#ff5800',
-};
-
-const COLOR_LETTER: Record<FaceColor, { label: string; fg: string }> = {
-  white: { label: 'U', fg: '#111827' },
-  yellow: { label: 'D', fg: '#111827' },
-  green: { label: 'F', fg: '#ffffff' },
-  blue: { label: 'B', fg: '#ffffff' },
-  red: { label: 'R', fg: '#ffffff' },
-  orange: { label: 'L', fg: '#111827' },
+const COLOR_LETTER: Record<FaceColor, string> = {
+  white: 'U',
+  yellow: 'D',
+  green: 'F',
+  blue: 'B',
+  red: 'R',
+  orange: 'L',
 };
 
 /** 六面在 4×3 展開網格上的座標位置 (col, row) */
@@ -55,10 +51,18 @@ export class NetView {
   private readonly host: HTMLElement;
   private visible = false;
   private colorblind = false;
+  private faceColors: FaceColorMap = { ...DEFAULT_FACE_COLORS };
 
   constructor(root: HTMLElement, host: HTMLElement) {
     this.root = root;
     this.host = host;
+  }
+
+  public setFaceColors(faceColors: FaceColorMap, state?: CubeState): void {
+    this.faceColors = { ...faceColors };
+    if (this.visible && state) {
+      this.render(state);
+    }
   }
 
   public isVisible(): boolean {
@@ -111,15 +115,17 @@ export class NetView {
           const x = fx + c * (cell + cellGap);
           const y = fy + r * (cell + cellGap);
           const color = grid[r][c];
+          const hex = this.faceColors[color];
           parts.push(
-            `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cell.toFixed(1)}" height="${cell.toFixed(1)}" rx="2" fill="${NET_COLOR_HEX[color]}"/>`,
+            `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cell.toFixed(1)}" height="${cell.toFixed(1)}" rx="2" fill="${hex}"/>`,
           );
 
           if (this.colorblind) {
-            const spec = COLOR_LETTER[color];
+            const label = COLOR_LETTER[color];
+            const fg = getContrastForeground(hex);
             const fontSize = n === 5 ? 6.5 : n === 4 ? 7.5 : 9;
             parts.push(
-              `<text x="${(x + cell / 2).toFixed(1)}" y="${(y + cell / 2 + 0.5).toFixed(1)}" fill="${spec.fg}" font-size="${fontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif">${spec.label}</text>`,
+              `<text x="${(x + cell / 2).toFixed(1)}" y="${(y + cell / 2 + 0.5).toFixed(1)}" fill="${fg}" font-size="${fontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif">${label}</text>`,
             );
           }
         }

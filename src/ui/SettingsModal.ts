@@ -1,4 +1,13 @@
 import {
+  BACKGROUND_PRESETS,
+  COLOR_PALETTE_PRESETS,
+  FACE_COLOR_LABELS,
+  createDefaultAppearance,
+  parseStoredAppearance,
+  type AppearanceConfig,
+  type StickerImageMode,
+} from '../core/AppearanceConfig';
+import {
   DEFAULT_CUSTOM_GAMEPAD_BINDINGS,
   DEFAULT_CUSTOM_KEYBOARD_BINDINGS,
   GAMEPAD_ACTION_LABELS,
@@ -23,15 +32,89 @@ import {
   type NotationDisplayMode,
   type NumericNotationMap,
 } from '../core/notationDisplay';
-import type { GamepadDiagnosticSnapshot } from '../input/GamepadController';
+import type { FaceColor } from '../core/types';
+import type {
+  GamepadDiagnosticSnapshot,
+  RumbleResult,
+} from '../input/GamepadController';
 import type { KeyboardMode } from '../input/KeyboardMapper';
 
 const KB_BINDINGS_KEY = 'rubiks_cube_custom_kb_v1';
 const GP_BINDINGS_KEY = 'rubiks_cube_custom_gp_v1';
 const NOTATION_MODE_KEY = 'rubiks_cube_notation_display_v1';
 const NUMERIC_MAP_KEY = 'rubiks_cube_numeric_map_v1';
+const APPEARANCE_KEY = 'rubiks_cube_appearance_v1';
+const CAMERA_RELATIVE_KB_KEY = 'rubiks_cube_cam_rel_kb_v1';
 
-export type SettingsTab = 'gamepad-diag' | 'keyboard' | 'gamepad-bind' | 'notation';
+export type SettingsTab =
+  | 'appearance'
+  | 'gamepad-diag'
+  | 'keyboard'
+  | 'gamepad-bind'
+  | 'notation';
+
+export function loadStoredAppearance(): AppearanceConfig {
+  try {
+    return parseStoredAppearance(window.localStorage.getItem(APPEARANCE_KEY));
+  } catch {
+    return createDefaultAppearance();
+  }
+}
+
+export function saveStoredAppearance(config: AppearanceConfig): boolean {
+  try {
+    window.localStorage.setItem(APPEARANCE_KEY, JSON.stringify(config));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadCameraRelativeKeyboard(): boolean {
+  try {
+    // v1.4 起預設開啟「面向自己（最大投影面積為正面）」，除非使用者明確關閉
+    return window.localStorage.getItem(CAMERA_RELATIVE_KB_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function saveCameraRelativeKeyboard(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(CAMERA_RELATIVE_KB_KEY, enabled ? '1' : '0');
+  } catch {
+    // 忽略儲存錯誤
+  }
+}
+
+/** 將上傳圖片於前端離線壓縮為輕量 JPEG Data URL，避免超過 localStorage 容量限制 */
+function compressUploadedImage(file: File, maxDim: number, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('讀取圖片失敗'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('圖片格式無法解析'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('無法建立畫布處理圖片'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export function loadCustomKeyboardBindings(): CustomKeyboardBindings {
   try {
@@ -135,6 +218,10 @@ const ALL_DIAG_BUTTONS: readonly GamepadButtonId[] = [
 ];
 
 export interface SettingsModalCallbacks {
+  getAppearance: () => AppearanceConfig;
+  onAppearanceChange: (next: AppearanceConfig) => void;
+  getCameraRelativeKeyboard: () => boolean;
+  onCameraRelativeKeyboardChange: (enabled: boolean) => void;
   getKeyboardMode: () => KeyboardMode;
   onKeyboardModeChange: (mode: KeyboardMode) => void;
   getKeyboardBindings: () => CustomKeyboardBindings;
@@ -144,7 +231,7 @@ export interface SettingsModalCallbacks {
   onGamepadBindingsChange: (bindings: CustomGamepadBindings) => void;
   setGamepadCapture: (cb: ((btn: GamepadButtonId) => void) | null) => void;
   getGamepadDiagnostics: () => GamepadDiagnosticSnapshot;
-  onTestRumble: () => void;
+  onTestRumble: () => RumbleResult;
   getNotationDisplayMode: () => NotationDisplayMode;
   onNotationDisplayModeChange: (mode: NotationDisplayMode) => void;
   getNumericNotationMap: () => NumericNotationMap;
@@ -167,6 +254,7 @@ export class SettingsModal {
   private capturingKbAction: CustomKeyboardAction | null = null;
   private capturingGpAction: CustomGamepadAction | null = null;
   private diagContainer: HTMLElement | null = null;
+  private rumbleFeedbackText: string | null = null;
 
   constructor(backdrop: HTMLElement, callbacks: SettingsModalCallbacks) {
     this.backdrop = backdrop;
@@ -263,14 +351,15 @@ export class SettingsModal {
     header.appendChild(closeTop);
     card.appendChild(header);
 
-    // 4 個分頁籤
+    // 5 個分頁籤
     const tabBar = document.createElement('div');
-    tabBar.className = 'settings-tabs';
+    tabBar.className = 'settings-tabs settings-tabs-5';
     const tabDefs: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+      { id: 'appearance', label: '外觀與圖片' },
       { id: 'gamepad-diag', label: '手把藍牙檢測' },
       { id: 'keyboard', label: '自訂鍵盤' },
       { id: 'gamepad-bind', label: '自訂手把' },
-      { id: 'notation', label: '記號與數字口訣' },
+      { id: 'notation', label: '記號與數字' },
     ];
     for (const tab of tabDefs) {
       const btn = this.makeBtn(
@@ -290,7 +379,9 @@ export class SettingsModal {
     const body = document.createElement('div');
     body.className = 'settings-body';
 
-    if (this.activeTab === 'gamepad-diag') {
+    if (this.activeTab === 'appearance') {
+      this.renderAppearanceTab(body);
+    } else if (this.activeTab === 'gamepad-diag') {
       this.diagContainer = body;
       this.renderDiagnosticsContent(body);
     } else if (this.activeTab === 'keyboard') {
@@ -303,6 +394,223 @@ export class SettingsModal {
 
     card.appendChild(body);
     this.backdrop.replaceChildren(card);
+  }
+
+  private renderAppearanceTab(container: HTMLElement): void {
+    const cfg = this.callbacks.getAppearance();
+    const update = (patch: Partial<AppearanceConfig>): void => {
+      const next: AppearanceConfig = {
+        ...this.callbacks.getAppearance(),
+        ...patch,
+      };
+      this.callbacks.onAppearanceChange(next);
+      this.render();
+    };
+
+    // 1. 方塊配色主題
+    const sec1 = document.createElement('div');
+    sec1.className = 'appear-section';
+    sec1.innerHTML = '<h3 class="appear-heading">方塊配色主題與六面調色盤</h3>';
+
+    const presetRow = document.createElement('div');
+    presetRow.className = 'appear-preset-row';
+    for (const preset of COLOR_PALETTE_PRESETS) {
+      presetRow.appendChild(
+        this.makeBtn(preset.name, 'btn-ghost fp-ctrl-btn', () => {
+          update({ faceColors: { ...preset.colors } });
+        }),
+      );
+    }
+    sec1.appendChild(presetRow);
+
+    // 六面調色盤 + 單面圖片上傳
+    const colorGrid = document.createElement('div');
+    colorGrid.className = 'bind-grid';
+    for (const faceColor of Object.keys(FACE_COLOR_LABELS) as FaceColor[]) {
+      const row = document.createElement('div');
+      row.className = 'bind-row';
+
+      const label = document.createElement('span');
+      label.className = 'bind-label';
+      label.textContent = FACE_COLOR_LABELS[faceColor];
+
+      const controls = document.createElement('div');
+      controls.className = 'appear-face-controls';
+
+      const picker = document.createElement('input');
+      picker.type = 'color';
+      picker.className = 'color-swatch-input';
+      picker.value = cfg.faceColors[faceColor];
+      picker.title = `更換 ${FACE_COLOR_LABELS[faceColor]} 顏色`;
+      picker.addEventListener('input', () => {
+        const cur = this.callbacks.getAppearance();
+        this.callbacks.onAppearanceChange({
+          ...cur,
+          faceColors: { ...cur.faceColors, [faceColor]: picker.value },
+        });
+      });
+
+      const hasImg = Boolean(cfg.faceImages[faceColor]);
+      const imgBtn = this.makeBtn(
+        hasImg ? '換圖' : '貼圖',
+        hasImg ? 'btn-accent fp-ctrl-btn' : 'btn-ghost fp-ctrl-btn',
+        () => {
+          this.pickImageFile(512, (dataUrl) => {
+            const cur = this.callbacks.getAppearance();
+            update({ faceImages: { ...cur.faceImages, [faceColor]: dataUrl } });
+          });
+        },
+      );
+
+      controls.append(picker, imgBtn);
+      if (hasImg) {
+        controls.appendChild(
+          this.makeBtn('×', 'btn-ghost fp-ctrl-btn', () => {
+            const cur = this.callbacks.getAppearance();
+            const nextImages = { ...cur.faceImages };
+            delete nextImages[faceColor];
+            update({ faceImages: nextImages });
+          }),
+        );
+      }
+
+      row.append(label, controls);
+      colorGrid.appendChild(row);
+    }
+    sec1.appendChild(colorGrid);
+
+    // 貼圖模式（整面拼圖 vs 單格重複）與全部六面批次操作
+    const imgModeRow = document.createElement('div');
+    imgModeRow.className = 'appear-img-bar';
+    const modes: ReadonlyArray<{ id: StickerImageMode; label: string }> = [
+      { id: 'puzzle', label: '圖片模式：整面拼圖 (N×N 切片)' },
+      { id: 'repeat', label: '圖片模式：每格重複' },
+    ];
+    for (const m of modes) {
+      imgModeRow.appendChild(
+        this.makeBtn(
+          m.label,
+          cfg.stickerImageMode === m.id ? 'fp-mode-btn is-active' : 'fp-mode-btn',
+          () => update({ stickerImageMode: m.id }),
+        ),
+      );
+    }
+    imgModeRow.appendChild(
+      this.makeBtn('一鍵套用同圖至六面', 'btn-ghost fp-ctrl-btn', () => {
+        this.pickImageFile(512, (dataUrl) => {
+          update({
+            faceImages: {
+              white: dataUrl,
+              yellow: dataUrl,
+              green: dataUrl,
+              blue: dataUrl,
+              red: dataUrl,
+              orange: dataUrl,
+            },
+          });
+        });
+      }),
+    );
+    imgModeRow.appendChild(
+      this.makeBtn('清除全部貼圖', 'btn-ghost fp-ctrl-btn', () => {
+        update({ faceImages: {} });
+      }),
+    );
+    sec1.appendChild(imgModeRow);
+    container.appendChild(sec1);
+
+    // 2. 背景漸層與背景圖片客製化
+    const sec2 = document.createElement('div');
+    sec2.className = 'appear-section';
+    sec2.innerHTML = '<h3 class="appear-heading">背景色彩與自訂背景圖片</h3>';
+
+    const bgPresetRow = document.createElement('div');
+    bgPresetRow.className = 'appear-preset-row';
+    for (const bg of BACKGROUND_PRESETS) {
+      bgPresetRow.appendChild(
+        this.makeBtn(bg.name, 'btn-ghost fp-ctrl-btn', () => {
+          update({ bgCenter: bg.bgCenter, bgEdge: bg.bgEdge, bgImage: null });
+        }),
+      );
+    }
+    sec2.appendChild(bgPresetRow);
+
+    const bgCustomRow = document.createElement('div');
+    bgCustomRow.className = 'appear-bg-controls';
+
+    const centerWrap = document.createElement('label');
+    centerWrap.className = 'appear-color-label';
+    centerWrap.textContent = '漸層中心 ';
+    const centerPicker = document.createElement('input');
+    centerPicker.type = 'color';
+    centerPicker.className = 'color-swatch-input';
+    centerPicker.value = cfg.bgCenter;
+    centerPicker.addEventListener('input', () => {
+      const cur = this.callbacks.getAppearance();
+      this.callbacks.onAppearanceChange({
+        ...cur,
+        bgCenter: centerPicker.value,
+        bgImage: null,
+      });
+    });
+    centerWrap.appendChild(centerPicker);
+
+    const edgeWrap = document.createElement('label');
+    edgeWrap.className = 'appear-color-label';
+    edgeWrap.textContent = '漸層邊緣 ';
+    const edgePicker = document.createElement('input');
+    edgePicker.type = 'color';
+    edgePicker.className = 'color-swatch-input';
+    edgePicker.value = cfg.bgEdge;
+    edgePicker.addEventListener('input', () => {
+      const cur = this.callbacks.getAppearance();
+      this.callbacks.onAppearanceChange({
+        ...cur,
+        bgEdge: edgePicker.value,
+        bgImage: null,
+      });
+    });
+    edgeWrap.appendChild(edgePicker);
+
+    const uploadBgBtn = this.makeBtn(
+      cfg.bgImage ? '更換背景圖片' : '上傳背景圖片',
+      cfg.bgImage ? 'btn-accent fp-ctrl-btn' : 'btn-ghost fp-ctrl-btn',
+      () => {
+        this.pickImageFile(1280, (dataUrl) => {
+          update({ bgImage: dataUrl });
+        });
+      },
+    );
+
+    const clearBgBtn = this.makeBtn('移除背景圖', 'btn-ghost fp-ctrl-btn', () => {
+      update({ bgImage: null });
+    });
+    clearBgBtn.disabled = !cfg.bgImage;
+
+    const resetAllBtn = this.makeBtn('全部還原預設外觀', 'btn-ghost fp-ctrl-btn', () => {
+      this.callbacks.onAppearanceChange(createDefaultAppearance());
+      this.render();
+    });
+
+    bgCustomRow.append(centerWrap, edgeWrap, uploadBgBtn, clearBgBtn, resetAllBtn);
+    sec2.appendChild(bgCustomRow);
+    container.appendChild(sec2);
+  }
+
+  private pickImageFile(maxDim: number, onReady: (dataUrl: string) => void): void {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      compressUploadedImage(file, maxDim)
+        .then(onReady)
+        .catch(() => {
+          // 忽略格式不支援或讀取失敗
+        });
+    });
+    input.click();
   }
 
   private renderDiagnosticsContent(container: HTMLElement): void {
@@ -332,6 +640,7 @@ export class SettingsModal {
             <div data-diag-badge>${statusBadge}</div>
             <button type="button" class="btn-accent fp-ctrl-btn" data-diag-rumble>測試震動</button>
           </div>
+          <p class="diag-rumble-feedback ${this.rumbleFeedbackText ? '' : 'is-hidden'}" data-diag-rumble-msg>${this.rumbleFeedbackText ?? ''}</p>
           <div class="diag-info-box">
             <div><strong>裝置名稱：</strong><span data-diag-id>${diag.rawId || '無（請連線後按任意手把按鍵喚醒瀏覽器）'}</span></div>
             <div><strong>映射模式：</strong><span data-diag-map>${mappingDesc}</span></div>
@@ -359,7 +668,21 @@ export class SettingsModal {
         rumbleBtn.disabled = !diag.connected;
         rumbleBtn.addEventListener('click', () => {
           rumbleBtn.blur();
-          this.callbacks.onTestRumble();
+          const res = this.callbacks.onTestRumble();
+          if (res === 'unsupported') {
+            this.rumbleFeedbackText =
+              '目前藍牙模式下瀏覽器未提供震動介面（Windows 藍牙直連 DualSense 受瀏覽器 Gamepad API 協定限制；改用 USB 有線連接或透過 Steam / DS4Windows 即可正常啟用震動）。';
+          } else if (res === 'sent') {
+            this.rumbleFeedbackText =
+              '已送出 dual-rumble 震動指令！若藍牙模式仍無震感，屬於 Windows DualSense 藍牙 HID 協定限制，改接 USB 傳輸線即可正常震動。';
+          } else {
+            this.rumbleFeedbackText = '尚未偵測到手把連線，請先按任意手把鍵喚醒。';
+          }
+          const msgEl = container.querySelector('[data-diag-rumble-msg]');
+          if (msgEl) {
+            msgEl.textContent = this.rumbleFeedbackText;
+            msgEl.classList.remove('is-hidden');
+          }
         });
       }
       return;
@@ -426,6 +749,24 @@ export class SettingsModal {
     }
     container.appendChild(modeRow);
 
+    const camRelRow = document.createElement('div');
+    camRelRow.className = 'bind-row';
+    const camRelLabel = document.createElement('span');
+    camRelLabel.className = 'bind-label';
+    camRelLabel.textContent =
+      '面向自己自動對齊（手把與鍵盤皆以畫面中最大面積那一面為正面）';
+    const camRelOn = this.callbacks.getCameraRelativeKeyboard();
+    const camRelBtn = this.makeBtn(
+      camRelOn ? '已開啟' : '已關閉',
+      camRelOn ? 'btn-accent fp-ctrl-btn' : 'btn-ghost fp-ctrl-btn',
+      () => {
+        this.callbacks.onCameraRelativeKeyboardChange(!camRelOn);
+        this.render();
+      },
+    );
+    camRelRow.append(camRelLabel, camRelBtn);
+    container.appendChild(camRelRow);
+
     const tip = document.createElement('p');
     tip.className = 'settings-hint';
     tip.textContent =
@@ -474,6 +815,24 @@ export class SettingsModal {
 
   private renderGamepadBindTab(container: HTMLElement): void {
     const bindings = this.callbacks.getGamepadBindings();
+
+    const camRelRow = document.createElement('div');
+    camRelRow.className = 'bind-row';
+    const camRelLabel = document.createElement('span');
+    camRelLabel.className = 'bind-label';
+    camRelLabel.textContent =
+      '面向自己自動對齊（手把與鍵盤皆以畫面中最大面積那一面為正面）';
+    const camRelOn = this.callbacks.getCameraRelativeKeyboard();
+    const camRelBtn = this.makeBtn(
+      camRelOn ? '已開啟' : '已關閉',
+      camRelOn ? 'btn-accent fp-ctrl-btn' : 'btn-ghost fp-ctrl-btn',
+      () => {
+        this.callbacks.onCameraRelativeKeyboardChange(!camRelOn);
+        this.render();
+      },
+    );
+    camRelRow.append(camRelLabel, camRelBtn);
+    container.appendChild(camRelRow);
 
     const tip = document.createElement('p');
     tip.className = 'settings-hint';
@@ -562,6 +921,24 @@ export class SettingsModal {
       <strong class="accent-text">${formatDisplaySequence("R U R' U'", displayMode, numericMap)}</strong>
     `;
     container.appendChild(preview);
+
+    const camRelRow = document.createElement('div');
+    camRelRow.className = 'bind-row';
+    const camRelLabel = document.createElement('span');
+    camRelLabel.className = 'bind-label';
+    camRelLabel.textContent =
+      '面向自己自動對齊（手把與鍵盤皆以畫面中最大面積那一面為正面）';
+    const camRelOn = this.callbacks.getCameraRelativeKeyboard();
+    const camRelBtn = this.makeBtn(
+      camRelOn ? '已開啟' : '已關閉',
+      camRelOn ? 'btn-accent fp-ctrl-btn' : 'btn-ghost fp-ctrl-btn',
+      () => {
+        this.callbacks.onCameraRelativeKeyboardChange(!camRelOn);
+        this.render();
+      },
+    );
+    camRelRow.append(camRelLabel, camRelBtn);
+    container.appendChild(camRelRow);
 
     const tip = document.createElement('p');
     tip.className = 'settings-hint';

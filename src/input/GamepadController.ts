@@ -1,5 +1,6 @@
 import {
   DEFAULT_CUSTOM_GAMEPAD_BINDINGS,
+  getLayerPresetsForSize,
   type CustomGamepadBindings,
   type GamepadButtonId,
 } from '../core/KeyBindings';
@@ -10,10 +11,11 @@ export const STICK_DEADZONE = 0.15;
 export const REPEAT_INITIAL_DELAY_MS = 350;
 export const REPEAT_INTERVAL_MS = 140;
 
-const TRIGGER_THRESHOLD = 0.35;
+const TRIGGER_THRESHOLD = 0.2;
 
 export type GamepadMode = 'game' | 'menu';
 export type RumbleKind = 'snap' | 'solved' | 'error';
+export type RumbleResult = 'sent' | 'unsupported' | 'disconnected';
 
 export type LogicalButton = GamepadButtonId;
 
@@ -72,6 +74,10 @@ export interface GamepadLike {
       },
     ) => Promise<unknown> | void;
   };
+  /** 舊版／部分瀏覽器（如 Firefox）之備援震動介面 */
+  readonly hapticActuators?: ReadonlyArray<{
+    pulse?: (value: number, duration: number) => Promise<unknown> | void;
+  }>;
 }
 
 /** 搖桿死區處理（0.15）：靜止完全歸零無飄移，超過死區線性重映射至 [-1, 1] */
@@ -123,8 +129,13 @@ function isBtnDown(
 
 /**
  * 將 W3C Standard 或 Sony 054c Raw 藍牙手把狀態統一正規化為標準 DualSense 邏輯按鈕。
+ * rawTriggerAxesArmed 用於記錄藍牙 Raw HID 是否偵測到 -1..+1 類比板機軸（axes[3]=L2, axes[4]=R2），
+ * 避免部分 Windows 藍牙驅動下 buttons[6]/[7] 未觸發導致 L2/R2 失靈，同時不誤觸 0 歸中軸。
  */
-export function normalizeDualSenseState(gamepad: GamepadLike): NormalizedGamepadState {
+export function normalizeDualSenseState(
+  gamepad: GamepadLike,
+  rawTriggerAxesArmed?: { l2: boolean; r2: boolean },
+): NormalizedGamepadState {
   const b = gamepad.buttons;
   const axes = gamepad.axes;
   const rawRemap = needsSonyRawRemap(gamepad);
@@ -133,6 +144,11 @@ export function normalizeDualSenseState(gamepad: GamepadLike): NormalizedGamepad
 
   if (rawRemap) {
     // Sony DualSense Raw HID（藍牙非 standard）：0=□ 1=✕ 2=○ 3=△ 13=觸控板；方向鍵多在 axes[9]
+    // 類比板機軸常在 axes[3](L2) 與 axes[4](R2)，靜止為 -1.0、壓下趨近 +1.0
+    const l2AxisDown =
+      Boolean(rawTriggerAxesArmed?.l2) && axes[3] !== undefined && axes[3] > -0.45;
+    const r2AxisDown =
+      Boolean(rawTriggerAxesArmed?.r2) && axes[4] !== undefined && axes[4] > -0.45;
     const hat =
       b.length <= 14 ? decodeHatSwitch(axes[9]) : {
         up: isBtnDown(b, 14),
@@ -148,8 +164,8 @@ export function normalizeDualSenseState(gamepad: GamepadLike): NormalizedGamepad
       triangle: isBtnDown(b, 3),
       l1: isBtnDown(b, 4),
       r1: isBtnDown(b, 5),
-      l2: isBtnDown(b, 6, TRIGGER_THRESHOLD),
-      r2: isBtnDown(b, 7, TRIGGER_THRESHOLD),
+      l2: isBtnDown(b, 6, TRIGGER_THRESHOLD) || l2AxisDown,
+      r2: isBtnDown(b, 7, TRIGGER_THRESHOLD) || r2AxisDown,
       create: isBtnDown(b, 8),
       options: isBtnDown(b, 9),
       l3: isBtnDown(b, 10),
@@ -196,29 +212,9 @@ export function normalizeDualSenseState(gamepad: GamepadLike): NormalizedGamepad
   };
 }
 
-/** 依方塊尺寸產生手把方向鍵上／下可切換之層深度／寬層清單 */
+/** 依方塊尺寸產生手把方向鍵上／下可切換之層深度／寬層清單（與 KeyBindings 共用單一真相） */
 export function getGamepadLayerPresets(size: CubeSize): readonly GamepadLayerPreset[] {
-  if (size === 3) {
-    return [
-      { depth: 1, wide: false, label: '1（外層）' },
-      { depth: 2, wide: false, label: '2（中層）' },
-      { depth: 2, wide: true, label: '寬層 (Rw)' },
-    ];
-  }
-  if (size === 4) {
-    return [
-      { depth: 1, wide: false, label: '1（外層）' },
-      { depth: 2, wide: false, label: '2（內層）' },
-      { depth: 2, wide: true, label: '寬層 (Rw)' },
-    ];
-  }
-  return [
-    { depth: 1, wide: false, label: '1（外層）' },
-    { depth: 2, wide: false, label: '2（內層）' },
-    { depth: 2, wide: true, label: '寬層 (Rw)' },
-    { depth: 3, wide: false, label: '3（中層）' },
-    { depth: 3, wide: true, label: '3寬層 (3Rw)' },
-  ];
+  return getLayerPresetsForSize(size);
 }
 
 /** 將手把面鍵＋L2(逆時針)＋R2(180°)＋目前層深設定轉成標準 MoveCommand */
@@ -291,6 +287,7 @@ export class GamepadController {
   private repeatTrackers = new Map<LogicalButton, RepeatTracker>();
   private customBindings: CustomGamepadBindings;
   private buttonCaptureCallback: ((btn: LogicalButton) => void) | null = null;
+  private rawTriggerAxesArmed = { l2: false, r2: false };
   private attached = false;
 
   constructor(options: GamepadControllerOptions) {
@@ -304,12 +301,38 @@ export class GamepadController {
     this.customBindings = { ...bindings };
   }
 
+  /** 取得目前手把選定的層深與寬層設定（供公式提醒比對是否需要切換層深） */
+  public getCurrentLayerPreset(): GamepadLayerPreset {
+    const presets = getGamepadLayerPresets(this.options.getSize());
+    return presets[this.layerPresetIndex] ?? presets[0];
+  }
+
+  /** 一鍵切換手把層深／寬層（例如玩家點提示卡片上的「切回外層」） */
+  public setLayerPreset(depth: number, wide: boolean): void {
+    const presets = getGamepadLayerPresets(this.options.getSize());
+    const idx = presets.findIndex((p) => p.depth === depth && p.wide === wide);
+    if (idx >= 0 && idx !== this.layerPresetIndex) {
+      this.layerPresetIndex = idx;
+      this.emitStatus();
+    }
+  }
+
   /** 設定面板錄製手把新按鍵時，攔截下一次剛按下的邏輯按鍵 */
   public setButtonCapture(callback: ((btn: LogicalButton) => void) | null): void {
     this.buttonCaptureCallback = callback;
   }
 
   /** 取得即時藍牙／有線手把連線與按鍵亮燈診斷快照 */
+  private updateRawTriggerArming(gp: GamepadLike): void {
+    if (!needsSonyRawRemap(gp)) return;
+    if (gp.axes[3] !== undefined && gp.axes[3] < -0.5) {
+      this.rawTriggerAxesArmed.l2 = true;
+    }
+    if (gp.axes[4] !== undefined && gp.axes[4] < -0.5) {
+      this.rawTriggerAxesArmed.r2 = true;
+    }
+  }
+
   public getDiagnosticSnapshot(): GamepadDiagnosticSnapshot {
     const gp = this.getActiveGamepad();
     if (!gp || !gp.connected) {
@@ -326,7 +349,8 @@ export class GamepadController {
       };
     }
 
-    const norm = normalizeDualSenseState(gp);
+    this.updateRawTriggerArming(gp);
+    const norm = normalizeDualSenseState(gp, this.rawTriggerAxesArmed);
     const pressedButtons = (Object.keys(norm.buttons) as LogicalButton[]).filter(
       (k) => norm.buttons[k],
     );
@@ -340,7 +364,9 @@ export class GamepadController {
       rawId: gp.id,
       mapping: gp.mapping || 'raw (non-standard)',
       usedSonyRawRemap: norm.usedSonyRawRemap,
-      hasVibration: Boolean(gp.vibrationActuator?.playEffect),
+      hasVibration: Boolean(
+        gp.vibrationActuator?.playEffect || gp.hapticActuators?.[0]?.pulse,
+      ),
       pressedButtons,
       rawPressedIndices,
       leftStick: [norm.leftStickX, norm.leftStickY],
@@ -389,13 +415,12 @@ export class GamepadController {
 
   /**
    * 分級震動回饋（SPEC §8，完整 try/catch 包覆不因瀏覽器／藍牙驅動不支援而報錯）：
-   * - snap：吸附完成 35ms 弱震
-   * - solved：還原完成 180ms 明震
-   * - error：誤操作 45ms 極短震
+   * - 同時支援標準 vibrationActuator.playEffect('dual-rumble') 與備援 hapticActuators[0].pulse
+   * - 回傳 'sent' / 'unsupported' / 'disconnected' 供檢測面板明確顯示原因
    */
-  public vibrate(kind: RumbleKind): void {
+  public vibrate(kind: RumbleKind): RumbleResult {
     const gp = this.getActiveGamepad();
-    if (!gp || !gp.vibrationActuator?.playEffect) return;
+    if (!gp || !gp.connected) return 'disconnected';
 
     const params =
       kind === 'solved'
@@ -404,14 +429,32 @@ export class GamepadController {
           ? { startDelay: 0, duration: 45, weakMagnitude: 0.45, strongMagnitude: 0.35 }
           : { startDelay: 0, duration: 35, weakMagnitude: 0.22, strongMagnitude: 0.08 };
 
-    try {
-      const result = gp.vibrationActuator.playEffect('dual-rumble', params);
-      if (result && typeof (result as Promise<unknown>).catch === 'function') {
-        (result as Promise<unknown>).catch(() => {});
+    if (gp.vibrationActuator?.playEffect) {
+      try {
+        const result = gp.vibrationActuator.playEffect('dual-rumble', params);
+        if (result && typeof (result as Promise<unknown>).catch === 'function') {
+          (result as Promise<unknown>).catch(() => {});
+        }
+        return 'sent';
+      } catch {
+        // 繼續嘗試備援介面
       }
-    } catch {
-      // 忽略不支援震動的瀏覽器或手把驅動錯誤
     }
+
+    const legacyPulse = gp.hapticActuators?.[0]?.pulse;
+    if (legacyPulse) {
+      try {
+        const res = legacyPulse(params.weakMagnitude, params.duration);
+        if (res && typeof (res as Promise<unknown>).catch === 'function') {
+          (res as Promise<unknown>).catch(() => {});
+        }
+        return 'sent';
+      } catch {
+        return 'unsupported';
+      }
+    }
+
+    return 'unsupported';
   }
 
   /** 每幀由主渲染迴圈呼叫，輪詢手把狀態並轉譯為標準指令或視角／選單操作 */
@@ -441,7 +484,8 @@ export class GamepadController {
       this.lastPollMs === null ? 1 / 60 : Math.min(0.05, Math.max(0, (nowMs - this.lastPollMs) / 1000));
     this.lastPollMs = nowMs;
 
-    const state = normalizeDualSenseState(gp);
+    this.updateRawTriggerArming(gp);
+    const state = normalizeDualSenseState(gp, this.rawTriggerAxesArmed);
     if (state.usedSonyRawRemap !== this.usedSonyRawRemap) {
       this.usedSonyRawRemap = state.usedSonyRawRemap;
       this.emitStatus();
