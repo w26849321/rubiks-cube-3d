@@ -1,5 +1,5 @@
 // 3D 魔術方塊 PWA Service Worker（離線快取與線上自動更新）
-const CACHE_NAME = 'rubiks-cube-3d-v1.7.1';
+const CACHE_NAME = 'rubiks-cube-3d-v1.8.0';
 const PRECACHE_URLS = [
   './',
   './index.html',

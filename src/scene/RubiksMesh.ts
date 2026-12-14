@@ -4,6 +4,7 @@ import {
   DEFAULT_FACE_COLORS,
   getContrastForeground,
   hexToNumber,
+  type CubeSurfaceFinish,
   type FaceColorMap,
   type FaceImageMap,
   type StickerImageMode,
@@ -287,36 +288,39 @@ export class RubiksMesh {
 
     this.bodyGeometry = new RoundedBoxGeometry(cubieSize, cubieSize, cubieSize, 2, bodyRadius);
     this.stickerGeometry = createRoundedStickerGeometry(this.stickerSize, this.stickerRadius);
-    this.layerHighlightGeometry = new THREE.BoxGeometry(
-      cubieSize * 1.03,
-      cubieSize * 1.03,
-      cubieSize * 1.03,
+    // 教學用高亮採用圓角微光罩取代銳利直角方框，與圓潤速解方塊造型融為一體
+    this.layerHighlightGeometry = new RoundedBoxGeometry(
+      cubieSize * 1.032,
+      cubieSize * 1.032,
+      cubieSize * 1.032,
+      2,
+      bodyRadius * 1.12,
     );
     const outlineBox = new THREE.BoxGeometry(
-      cubieSize * 1.045,
-      cubieSize * 1.045,
-      cubieSize * 1.045,
+      cubieSize * 1.04,
+      cubieSize * 1.04,
+      cubieSize * 1.04,
     );
     this.targetOutlineGeometry = new THREE.EdgesGeometry(outlineBox);
     outlineBox.dispose();
 
     this.bodyMaterial = new THREE.MeshStandardMaterial({
       color: 0x11151d,
-      roughness: 0.42,
+      roughness: 0.36,
       metalness: 0.08,
     });
 
-    // 教學用：當前待轉層柔和高亮（青藍色半透明罩）與目標塊琥珀橘描邊
+    // 教學用：當前待轉層柔和冰藍外暈，目標塊低刺眼度暖金細邊
     this.layerHighlightMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.16,
       depthWrite: false,
     });
     this.targetOutlineMaterial = new THREE.LineBasicMaterial({
       color: 0xfbbf24,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.52,
     });
 
     this.stickerMaterials = {
@@ -655,15 +659,34 @@ export class RubiksMesh {
     return geom;
   }
 
-  /** 套用自訂六面配色、表面圖片與貼圖模式（整面拼圖／單格重複） */
+  /** 套用自訂六面配色、表面圖片、貼圖模式與方塊材質（經典亮面／霧面磨砂／無貼紙磁力） */
   public applyAppearance(
     faceColors: FaceColorMap,
     faceImages: FaceImageMap,
     imageMode: StickerImageMode,
+    surfaceFinish: CubeSurfaceFinish = 'glossy',
   ): void {
     this.faceColors = { ...faceColors };
     this.faceImages = { ...faceImages };
     this.stickerImageMode = imageMode;
+
+    // 依材質模式微調塊體與貼紙粗糙度／尺寸比例
+    const isFrosted = surfaceFinish === 'frosted';
+    const isStickerless = surfaceFinish === 'stickerless';
+    this.bodyMaterial.color.setHex(isStickerless ? 0x1c2433 : isFrosted ? 0x171c26 : 0x11151d);
+    this.bodyMaterial.roughness = isFrosted ? 0.66 : isStickerless ? 0.34 : 0.36;
+    this.bodyMaterial.needsUpdate = true;
+
+    const stickerScale = isStickerless ? 1.13 : 1.0;
+    for (const color of Object.keys(this.stickerMaterials) as FaceColor[]) {
+      const mat = this.stickerMaterials[color];
+      mat.roughness = isFrosted ? 0.62 : isStickerless ? 0.28 : 0.22;
+      mat.metalness = isFrosted ? 0.02 : 0.05;
+      mat.needsUpdate = true;
+      for (const entry of this.stickerMeshesByColor[color]) {
+        entry.mesh.scale.set(stickerScale, stickerScale, 1);
+      }
+    }
 
     // 清除舊色盲快取以反映最新配色
     for (const key of Object.keys(this.colorblindTextures) as FaceColor[]) {

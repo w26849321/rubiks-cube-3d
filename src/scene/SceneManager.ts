@@ -80,10 +80,10 @@ export class SceneManager {
     this.renderer.toneMappingExposure = 1.06;
     container.appendChild(this.renderer.domElement);
 
-    // 預設三面視角：+X (R 紅)、+Y (U 白)、+Z (F 綠) 同時清晰可見（窄螢幕自動加大垂直 FOV 避免左右裁切）
+    // 預設三面視角：拉開約 15% 安全呼吸距，避免桌面頂部打亂列與底部卡片視覺壓迫
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
     this.updateResponsiveFov(width, height);
-    this.camera.position.set(4.9, 4.0, 5.4);
+    this.camera.position.set(5.65, 4.55, 6.25);
     this.camera.lookAt(0, 0, 0);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -106,40 +106,46 @@ export class SceneManager {
 
     this.setupLights();
 
-    // 柔和接觸陰影平面（略低於方塊底部 y = -1.5）
-    this.shadowGeometry = new THREE.PlaneGeometry(5.2, 5.2);
+    // 柔和接觸陰影平面（略低於方塊底部，強化展台落地立體感）
+    this.shadowGeometry = new THREE.PlaneGeometry(5.8, 5.8);
     this.shadowTexture = createContactShadowTexture();
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       map: this.shadowTexture,
       transparent: true,
+      opacity: 0.92,
       depthWrite: false,
     });
     const shadowPlane = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
     shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = -2.18;
+    shadowPlane.position.y = -2.28;
     this.scene.add(shadowPlane);
 
     window.addEventListener('resize', this.handleResize);
   }
 
   private setupLights(): void {
-    // 環境光（上下雙色半球光，讓各面色彩自然）
-    const hemiLight = new THREE.HemisphereLight(0xf3f6ff, 0x22304a, 1.05);
+    // 柔和雙色半球環境光（提升背光紅／綠貼紙的明度與色彩通透感）
+    const hemiLight = new THREE.HemisphereLight(0xf6f9ff, 0x2a3b58, 1.24);
     this.scene.add(hemiLight);
 
-    // 主方向光（照亮 U / F / R 主視角面）
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-    keyLight.position.set(6, 9, 7);
+    // 主方向光（照亮 U / F / R 主視角面，帶出速解方塊導角高光）
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.38);
+    keyLight.position.set(6.5, 9.5, 7.5);
     this.scene.add(keyLight);
 
-    // 側後方補光（轉到 B / L 面時仍保有立體層次）
-    const fillLight = new THREE.DirectionalLight(0xcbe0ff, 0.65);
-    fillLight.position.set(-7, -2, -6);
+    // 冷色輪廓背光（Rim Light：勾勒圓角黑膠立體邊緣）
+    const rimLight = new THREE.DirectionalLight(0x8cc8ff, 0.92);
+    rimLight.position.set(-6.5, 6.5, -7.5);
+    this.scene.add(rimLight);
+
+    // 側後方補光（轉到 B / L 面時仍保有柔和立體層次）
+    const fillLight = new THREE.DirectionalLight(0xcbe0ff, 0.62);
+    fillLight.position.set(-7, -1.5, -5.5);
     this.scene.add(fillLight);
 
     // 底部柔和補光（轉看 D 黃面時不致過暗）
-    const bottomLight = new THREE.DirectionalLight(0xfff1d6, 0.42);
-    bottomLight.position.set(1, -8, 2);
+    const bottomLight = new THREE.DirectionalLight(0xfff1d6, 0.48);
+    bottomLight.position.set(1.5, -8, 2.5);
     this.scene.add(bottomLight);
   }
 
@@ -189,8 +195,8 @@ export class SceneManager {
   /** 一鍵切換俯視（U/F/R）與仰視底面（D/F/R），回傳是否正處於看底面視角 */
   public toggleBottomView(): boolean {
     const goingBottom = this.camera.position.y >= -0.2;
-    const radius = this.camera.position.length() || 8.3;
-    const baseDir = new THREE.Vector3(4.9, goingBottom ? -4.2 : 4.0, 5.4).normalize();
+    const radius = this.camera.position.length() || 9.57;
+    const baseDir = new THREE.Vector3(5.65, goingBottom ? -4.75 : 4.55, 6.25).normalize();
     this.animateCameraTo(baseDir.multiplyScalar(radius), 260);
     return goingBottom;
   }
@@ -198,7 +204,7 @@ export class SceneManager {
   /** 將相機平滑重設回預設 U/F/R 三面視角（供按鈕與手把 L3 使用） */
   public resetCameraView(): void {
     this.controls.target.set(0, 0, 0);
-    this.animateCameraTo(new THREE.Vector3(4.9, 4.0, 5.4), 240);
+    this.animateCameraTo(new THREE.Vector3(5.65, 4.55, 6.25), 240);
   }
 
   private readonly handleControlsStart = (): void => {

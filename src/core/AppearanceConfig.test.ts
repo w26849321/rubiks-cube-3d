@@ -17,6 +17,7 @@ describe('AppearanceConfig 外觀設定與容錯解析', () => {
     custom.faceColors = { ...COLOR_PALETTE_PRESETS[1].colors };
     custom.faceImages = { white: 'data:image/jpeg;base64,abc123' };
     custom.stickerImageMode = 'repeat';
+    custom.surfaceFinish = 'stickerless';
     custom.bgCenter = '#112233';
     custom.bgImage = 'data:image/png;base64,xyz';
 
@@ -24,6 +25,7 @@ describe('AppearanceConfig 外觀設定與容錯解析', () => {
     expect(parsed.faceColors.white).toBe(COLOR_PALETTE_PRESETS[1].colors.white);
     expect(parsed.faceImages.white).toBe('data:image/jpeg;base64,abc123');
     expect(parsed.stickerImageMode).toBe('repeat');
+    expect(parsed.surfaceFinish).toBe('stickerless');
     expect(parsed.bgCenter).toBe('#112233');
     expect(parsed.bgImage).toBe('data:image/png;base64,xyz');
   });

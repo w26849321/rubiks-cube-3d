@@ -227,7 +227,7 @@ export class StatsModal {
     );
     motionBtn.disabled = reducedSys;
 
-    const clearBtn = this.makeBtn('清空紀錄', 'btn-ghost', () =>
+    const clearBtn = this.makeBtn('清空紀錄', 'btn-danger', () =>
       this.callbacks.onRequestClearAll(),
     );
     clearBtn.disabled = allRecords.length === 0;

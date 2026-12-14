@@ -5,6 +5,7 @@ import {
   createDefaultAppearance,
   parseStoredAppearance,
   type AppearanceConfig,
+  type CubeSurfaceFinish,
   type StickerImageMode,
 } from '../core/AppearanceConfig';
 import {
@@ -424,6 +425,29 @@ export class SettingsModal {
       );
     }
     sec1.appendChild(presetRow);
+
+    // 方塊表面材質切換（經典亮面 / 霧面磨砂 / 無貼紙磁力）
+    const finishRow = document.createElement('div');
+    finishRow.className = 'appear-img-bar';
+    const finishLabel = document.createElement('span');
+    finishLabel.className = 'metric-label';
+    finishLabel.textContent = '表面材質';
+    finishRow.appendChild(finishLabel);
+    const finishDefs: ReadonlyArray<{ id: CubeSurfaceFinish; label: string }> = [
+      { id: 'glossy', label: '經典亮面' },
+      { id: 'frosted', label: '霧面磨砂' },
+      { id: 'stickerless', label: '無貼紙磁力' },
+    ];
+    for (const fin of finishDefs) {
+      finishRow.appendChild(
+        this.makeBtn(
+          fin.label,
+          cfg.surfaceFinish === fin.id ? 'fp-mode-btn is-active' : 'fp-mode-btn',
+          () => update({ surfaceFinish: fin.id }),
+        ),
+      );
+    }
+    sec1.appendChild(finishRow);
 
     // 六面調色盤 + 單面圖片上傳
     const colorGrid = document.createElement('div');

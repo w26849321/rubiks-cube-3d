@@ -3,6 +3,7 @@ import type { FaceColor } from './types';
 export type FaceColorMap = Record<FaceColor, string>;
 export type FaceImageMap = Partial<Record<FaceColor, string>>;
 export type StickerImageMode = 'puzzle' | 'repeat';
+export type CubeSurfaceFinish = 'glossy' | 'frosted' | 'stickerless';
 
 export interface AppearanceConfig {
   /** 六面自訂配色（HEX 字串，例如 "#f5f7fa"） */
@@ -11,6 +12,8 @@ export interface AppearanceConfig {
   faceImages: FaceImageMap;
   /** 表面圖片貼圖模式：puzzle=整面自動切 N×N 拼圖、repeat=每格重複圖案 */
   stickerImageMode: StickerImageMode;
+  /** 方塊材質質感：glossy=經典亮面、frosted=霧面磨砂、stickerless=無貼紙磁力 */
+  surfaceFinish: CubeSurfaceFinish;
   /** 背景中心漸層色 */
   bgCenter: string;
   /** 背景邊緣漸層色 */
@@ -109,6 +112,7 @@ export function createDefaultAppearance(): AppearanceConfig {
     faceColors: { ...DEFAULT_FACE_COLORS },
     faceImages: {},
     stickerImageMode: 'puzzle',
+    surfaceFinish: 'glossy',
     bgCenter: '#243247',
     bgEdge: '#0c111b',
     bgImage: null,
@@ -148,10 +152,16 @@ export function parseStoredAppearance(raw: string | null): AppearanceConfig {
     const stickerImageMode: StickerImageMode =
       parsed.stickerImageMode === 'repeat' ? 'repeat' : 'puzzle';
 
+    const surfaceFinish: CubeSurfaceFinish =
+      parsed.surfaceFinish === 'frosted' || parsed.surfaceFinish === 'stickerless'
+        ? parsed.surfaceFinish
+        : 'glossy';
+
     return {
       faceColors,
       faceImages,
       stickerImageMode,
+      surfaceFinish,
       bgCenter: isHexColor(parsed.bgCenter) ? parsed.bgCenter : def.bgCenter,
       bgEdge: isHexColor(parsed.bgEdge) ? parsed.bgEdge : def.bgEdge,
       bgImage:

@@ -125,6 +125,7 @@ export class CoachPanel {
   private readonly root: HTMLElement;
   private readonly callbacks: CoachPanelCallbacks;
   private visible = true;
+  private settingsExpanded = false;
   private lastSnapshot: CoachGuideSnapshot | null = null;
   private lastState: CubeState | null = null;
   private controlPref: ControlHintPreference = loadControlHintPref();
@@ -537,92 +538,129 @@ export class CoachPanel {
       this.root.appendChild(list);
     }
 
-    // 底部快切 0：引導流派（初階 LBL / 中階 4LLL / 高階 CFOP 含 F2L+21PLL）
+    // 底部快切設定區：預設收折成一行精簡摘要（流派 · 記號 · 按鍵 ⚙），點開才展開三排按鈕
     const footer = document.createElement('div');
     footer.className = 'coach-footer';
 
-    const styleRow = document.createElement('div');
-    styleRow.className = 'coach-notation-bar';
-    const styleLabel = document.createElement('span');
-    styleLabel.className = 'coach-notation-label';
-    styleLabel.textContent = '流派';
-    styleRow.appendChild(styleLabel);
-
     const activeStyle = this.callbacks.getCoachStyle();
-    const styleOpts: ReadonlyArray<{ id: CoachStyle; label: string; title: string }> = [
-      { id: 'beginner', label: '初階', title: '極簡 LBL：頂層只用極少公式（拐角＋小魚＋Aa＋Ua）' },
-      { id: 'intermediate', label: '中階', title: '4LLL 兩段頂層（7 OCLL + 2-look PLL）' },
-      { id: 'advanced', label: '高階', title: 'CFOP 競速：自動偵測 F2L＋1-look OLL＋完整 21 條 PLL' },
-    ];
-    for (const s of styleOpts) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className =
-        s.id === activeStyle ? 'coach-mode-btn is-active' : 'coach-mode-btn';
-      btn.textContent = s.label;
-      btn.title = s.title;
-      btn.addEventListener('click', () => {
-        btn.blur();
-        this.callbacks.onCoachStyleChange(s.id);
-      });
-      styleRow.appendChild(btn);
+    const styleNameMap: Record<CoachStyle, string> = {
+      beginner: '初階 LBL',
+      intermediate: '中階 4LLL',
+      advanced: '高階 CFOP',
+    };
+    const notationNameMap: Record<NotationDisplayMode, string> = {
+      wca: '英文',
+      chinese: '中文',
+      numeric: '數字',
+    };
+    const ctrlNameMap: Record<ControlHintPreference, string> = {
+      auto: ctrlCtx.gamepadConnected ? '自動(手把)' : '自動(鍵盤)',
+      gamepad: '手把',
+      keyboard: '鍵盤',
+    };
+
+    const summaryBtn = document.createElement('button');
+    summaryBtn.type = 'button';
+    summaryBtn.className = this.settingsExpanded
+      ? 'coach-settings-summary is-open'
+      : 'coach-settings-summary';
+    summaryBtn.setAttribute('aria-expanded', String(this.settingsExpanded));
+    summaryBtn.title = '展開／收合引導流派、記號與按鍵提示偏好';
+    summaryBtn.innerHTML =
+      `<span>${styleNameMap[activeStyle]} · ${notationNameMap[displayMode]} · ${ctrlNameMap[this.controlPref]}</span>` +
+      `<span class="coach-settings-gear">${this.settingsExpanded ? '收合 ▴' : '⚙ 設定'}</span>`;
+    summaryBtn.addEventListener('click', () => {
+      summaryBtn.blur();
+      this.settingsExpanded = !this.settingsExpanded;
+      this.render();
+    });
+    footer.appendChild(summaryBtn);
+
+    if (this.settingsExpanded) {
+      const drawer = document.createElement('div');
+      drawer.className = 'coach-settings-drawer';
+
+      const styleRow = document.createElement('div');
+      styleRow.className = 'coach-notation-bar';
+      const styleLabel = document.createElement('span');
+      styleLabel.className = 'coach-notation-label';
+      styleLabel.textContent = '流派';
+      styleRow.appendChild(styleLabel);
+
+      const styleOpts: ReadonlyArray<{ id: CoachStyle; label: string; title: string }> = [
+        { id: 'beginner', label: '初階', title: '極簡 LBL：頂層只用極少公式（拐角＋小魚＋Aa＋Ua）' },
+        { id: 'intermediate', label: '中階', title: '4LLL 兩段頂層（7 OCLL + 2-look PLL）' },
+        { id: 'advanced', label: '高階', title: 'CFOP 競速：自動偵測 F2L＋1-look OLL＋完整 21 條 PLL' },
+      ];
+      for (const s of styleOpts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          s.id === activeStyle ? 'coach-mode-btn is-active' : 'coach-mode-btn';
+        btn.textContent = s.label;
+        btn.title = s.title;
+        btn.addEventListener('click', () => {
+          btn.blur();
+          this.callbacks.onCoachStyleChange(s.id);
+        });
+        styleRow.appendChild(btn);
+      }
+
+      const notationRow = document.createElement('div');
+      notationRow.className = 'coach-notation-bar';
+      const label = document.createElement('span');
+      label.className = 'coach-notation-label';
+      label.textContent = '記號';
+      notationRow.appendChild(label);
+
+      const modes: ReadonlyArray<{ id: NotationDisplayMode; label: string }> = [
+        { id: 'wca', label: '英文' },
+        { id: 'chinese', label: '中文' },
+        { id: 'numeric', label: '數字' },
+      ];
+      for (const m of modes) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          m.id === displayMode ? 'coach-mode-btn is-active' : 'coach-mode-btn';
+        btn.textContent = m.label;
+        btn.addEventListener('click', () => {
+          btn.blur();
+          this.callbacks.onNotationDisplayModeChange(m.id);
+        });
+        notationRow.appendChild(btn);
+      }
+
+      const ctrlRow = document.createElement('div');
+      ctrlRow.className = 'coach-notation-bar';
+      const ctrlLabel = document.createElement('span');
+      ctrlLabel.className = 'coach-notation-label';
+      ctrlLabel.textContent = '按鍵';
+      ctrlRow.appendChild(ctrlLabel);
+
+      const ctrlOpts: ReadonlyArray<{ id: ControlHintPreference; label: string }> = [
+        { id: 'auto', label: ctrlCtx.gamepadConnected ? '自動(🎮)' : '自動(⌨)' },
+        { id: 'gamepad', label: '🎮手把' },
+        { id: 'keyboard', label: '⌨鍵盤' },
+      ];
+      for (const opt of ctrlOpts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          opt.id === this.controlPref ? 'coach-mode-btn is-active' : 'coach-mode-btn';
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          btn.blur();
+          this.controlPref = opt.id;
+          saveControlHintPref(opt.id);
+          this.render();
+        });
+        ctrlRow.appendChild(btn);
+      }
+
+      drawer.append(styleRow, notationRow, ctrlRow);
+      footer.appendChild(drawer);
     }
-
-    // 底部快切 1：記號格式（英文 / 中文 / 數字）
-    const notationRow = document.createElement('div');
-    notationRow.className = 'coach-notation-bar';
-    const label = document.createElement('span');
-    label.className = 'coach-notation-label';
-    label.textContent = '記號';
-    notationRow.appendChild(label);
-
-    const modes: ReadonlyArray<{ id: NotationDisplayMode; label: string }> = [
-      { id: 'wca', label: '英文' },
-      { id: 'chinese', label: '中文' },
-      { id: 'numeric', label: '數字' },
-    ];
-    for (const m of modes) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className =
-        m.id === displayMode ? 'coach-mode-btn is-active' : 'coach-mode-btn';
-      btn.textContent = m.label;
-      btn.addEventListener('click', () => {
-        btn.blur();
-        this.callbacks.onNotationDisplayModeChange(m.id);
-      });
-      notationRow.appendChild(btn);
-    }
-
-    // 底部快切 2：按鍵提示來源（自動偵測 / 手把 / 鍵盤）
-    const ctrlRow = document.createElement('div');
-    ctrlRow.className = 'coach-notation-bar';
-    const ctrlLabel = document.createElement('span');
-    ctrlLabel.className = 'coach-notation-label';
-    ctrlLabel.textContent = '按鍵';
-    ctrlRow.appendChild(ctrlLabel);
-
-    const ctrlOpts: ReadonlyArray<{ id: ControlHintPreference; label: string }> = [
-      { id: 'auto', label: ctrlCtx.gamepadConnected ? '自動(🎮)' : '自動(⌨)' },
-      { id: 'gamepad', label: '🎮手把' },
-      { id: 'keyboard', label: '⌨鍵盤' },
-    ];
-    for (const opt of ctrlOpts) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className =
-        opt.id === this.controlPref ? 'coach-mode-btn is-active' : 'coach-mode-btn';
-      btn.textContent = opt.label;
-      btn.addEventListener('click', () => {
-        btn.blur();
-        this.controlPref = opt.id;
-        saveControlHintPref(opt.id);
-        this.render();
-      });
-      ctrlRow.appendChild(btn);
-    }
-
-    footer.append(styleRow, notationRow, ctrlRow);
     this.root.appendChild(footer);
   }
 }

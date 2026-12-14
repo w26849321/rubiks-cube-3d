@@ -18,56 +18,111 @@
       <div id="scene-container" class="scene-container" aria-label="3D 魔術方塊視圖"></div>
       <canvas id="celebration-canvas" class="celebration-canvas" aria-hidden="true"></canvas>
 
-      <!-- 頂部 HUD：標題、尺寸切換、計時/步數與核心操作 -->
-      <header class="top-bar glass-panel">
-        <div class="top-left">
-          <div class="brand">
-            <span class="brand-dot" aria-hidden="true"></span>
-            <h1 class="brand-title">3D 魔術方塊</h1>
+      <!-- 頂部流式 HUD 容器：頂部導覽列 + 打亂公式條自動垂直對齊，絕不重疊 -->
+      <div class="top-hud-stack">
+        <header class="top-bar glass-panel">
+          <div class="top-left">
+            <div class="brand">
+              <span class="brand-dot" aria-hidden="true"></span>
+              <h1 class="brand-title">3D 魔術方塊</h1>
+            </div>
+
+            <div class="size-switcher" role="group" aria-label="魔術方塊尺寸">
+              <button type="button" class="size-btn is-active tabular-nums" data-cube-size="3" aria-pressed="true">3×3</button>
+              <button type="button" class="size-btn tabular-nums" data-cube-size="4" aria-pressed="false">4×4</button>
+              <button type="button" class="size-btn tabular-nums" data-cube-size="5" aria-pressed="false">5×5</button>
+            </div>
           </div>
 
-          <div class="size-switcher" role="group" aria-label="魔術方塊尺寸">
-            <button type="button" class="size-btn is-active tabular-nums" data-cube-size="3" aria-pressed="true">3×3</button>
-            <button type="button" class="size-btn tabular-nums" data-cube-size="4" aria-pressed="false">4×4</button>
-            <button type="button" class="size-btn tabular-nums" data-cube-size="5" aria-pressed="false">5×5</button>
+          <div class="top-center metric-capsule" aria-label="計時與步數">
+            <div class="metric-block">
+              <span class="metric-label">計時</span>
+              <span id="timer-display" class="timer-value tabular-nums" data-phase="IDLE">--:--.--</span>
+            </div>
+            <div class="metric-divider" aria-hidden="true"></div>
+            <div class="metric-block">
+              <span class="metric-label">步數 (HTM)</span>
+              <span id="hud-moves" class="moves-value tabular-nums">—</span>
+            </div>
           </div>
+
+          <div class="top-actions" id="top-actions-bar">
+            <div class="mobile-sheet-header">
+              <span class="mobile-sheet-title">工具與設定</span>
+              <button type="button" id="btn-mobile-sheet-close" class="mobile-sheet-close" aria-label="關閉選單">✕</button>
+            </div>
+
+            <!-- 群組 1：核心動作（唯一實心琥珀主鍵 + 圖示操作） -->
+            <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
+            <button type="button" id="btn-mobile-menu" class="btn-ghost mobile-menu-btn" aria-expanded="false" aria-controls="top-actions-bar">選單 ▾</button>
+            <button type="button" id="btn-undo" class="btn-ghost btn-icon" title="復原 (Ctrl+Z / Backspace)" aria-label="復原" disabled>
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+              <span class="btn-icon-label">復原</span>
+            </button>
+            <button type="button" id="btn-redo" class="btn-ghost btn-icon" title="重做 (Ctrl+Y)" aria-label="重做" disabled>
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+              <span class="btn-icon-label">重做</span>
+            </button>
+            <button type="button" id="btn-reset" class="btn-ghost btn-icon" title="重設方塊" aria-label="重設方塊">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+              <span class="btn-icon-label">重設</span>
+            </button>
+
+            <span class="top-divider" aria-hidden="true"></span>
+
+            <!-- 群組 2：教學與輔助面板 -->
+            <button type="button" id="btn-formula" class="btn-ghost btn-with-ico" title="開啟 152 條驗證公式教學與跟隨練習">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+              <span class="btn-label">學公式</span>
+            </button>
+            <button type="button" id="btn-coach" class="btn-ghost btn-with-ico" aria-pressed="true" title="開啟／隱藏層先法與 CFOP 即時公式提醒">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2Z"/><path d="M9 21h6"/></svg>
+              <span class="btn-label">提醒</span>
+            </button>
+            <button type="button" id="btn-dirpad" class="btn-ghost btn-with-ico" aria-pressed="false" title="開啟面向自己的 18 方向直覺操控盤（免切內外層）">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 3H9l3-3Z"/><path d="m12 22-3-3h6l-3 3Z"/><path d="m2 12 3-3v6l-3-3Z"/><path d="m22 12-3 3V9l3 3Z"/><circle cx="12" cy="12" r="2.2"/></svg>
+              <span class="btn-label">操控盤</span>
+            </button>
+            <button type="button" id="btn-net" class="btn-ghost btn-with-ico" aria-pressed="false" title="顯示即時 2D 六面展開圖（免轉視角看底面與背面）">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/><rect x="9" y="16" width="6" height="5" rx="1"/><rect x="2" y="9" width="6" height="6" rx="1"/><rect x="16" y="9" width="6" height="6" rx="1"/></svg>
+              <span class="btn-label">展開圖</span>
+            </button>
+
+            <span class="top-divider" aria-hidden="true"></span>
+
+            <!-- 群組 3：系統與個人化圖示鍵 -->
+            <button type="button" id="btn-stats" class="btn-ghost btn-icon" title="成績統計（Best / ao5 / ao12 / 實驗 CSV）" aria-label="成績統計">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+              <span class="btn-icon-label">成績</span>
+            </button>
+            <button type="button" id="btn-settings" class="btn-ghost btn-icon" title="外觀材質／配色換圖、手把藍牙檢測、自訂按鍵與數字口訣" aria-label="外觀與設定">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="btn-icon-label">外觀/設定</span>
+            </button>
+            <button type="button" id="btn-colorblind" class="btn-ghost btn-icon" aria-pressed="false" title="色盲友善標記（貼紙加上 U/D/F/B/R/L 字母與幾何圖騰）" aria-label="色盲友善標記">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span class="btn-icon-label">色盲標記</span>
+            </button>
+            <button type="button" id="btn-install-pwa" class="btn-ghost btn-icon is-hidden" title="將 3D 魔術方塊安裝為桌面獨立視窗 App（支援離線遊玩）" aria-label="安裝 App">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+              <span class="btn-icon-label">安裝 App</span>
+            </button>
+            <button type="button" id="btn-help" class="btn-ghost btn-icon" title="操作說明與快捷鍵總覽" aria-label="操作說明">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+              <span class="btn-icon-label">說明</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- 打亂公式條（流式排於頂部列下方，絕不與頂部列重疊） -->
+        <div id="scramble-bar" class="scramble-bar glass-panel is-hidden" aria-label="打亂公式">
+          <span class="scramble-tag">打亂公式</span>
+          <span id="scramble-text" class="scramble-text tabular-nums"></span>
         </div>
-
-        <div class="top-center">
-          <div class="metric-block">
-            <span class="metric-label">計時</span>
-            <span id="timer-display" class="timer-value tabular-nums" data-phase="IDLE">--:--.--</span>
-          </div>
-          <div class="metric-divider" aria-hidden="true"></div>
-          <div class="metric-block">
-            <span class="metric-label">步數 (HTM)</span>
-            <span id="hud-moves" class="moves-value tabular-nums">0</span>
-          </div>
-        </div>
-
-        <div class="top-actions" id="top-actions-bar">
-          <button type="button" id="btn-scramble" class="btn-accent">打亂</button>
-          <button type="button" id="btn-mobile-menu" class="btn-ghost mobile-menu-btn" aria-expanded="false" aria-controls="top-actions-bar">選單 ▾</button>
-          <button type="button" id="btn-formula" class="btn-ghost">學公式</button>
-          <button type="button" id="btn-coach" class="btn-ghost" aria-pressed="true" title="開啟／隱藏層先法即時公式提醒小幫手">提醒</button>
-          <button type="button" id="btn-dirpad" class="btn-ghost" aria-pressed="false" title="開啟面向自己的 18 方向直覺操控盤（免切內外層）">操控盤</button>
-          <button type="button" id="btn-net" class="btn-ghost" aria-pressed="false" title="顯示即時 2D 六面展開圖（免轉視角看底面與背面）">展開圖</button>
-          <button type="button" id="btn-stats" class="btn-ghost">成績</button>
-          <button type="button" id="btn-settings" class="btn-ghost" title="外觀換色／換圖、手把藍牙檢測、自訂按鍵與數字口訣">外觀/設定</button>
-          <button type="button" id="btn-colorblind" class="btn-ghost" aria-pressed="false" title="在六面貼紙加上 U/D/F/B/R/L 字母與圖案標記">色盲</button>
-          <button type="button" id="btn-undo" class="btn-ghost" title="復原 (Ctrl+Z / Backspace)" disabled>復原</button>
-          <button type="button" id="btn-redo" class="btn-ghost" title="重做 (Ctrl+Y)" disabled>重做</button>
-          <button type="button" id="btn-reset" class="btn-ghost">重設</button>
-          <button type="button" id="btn-install-pwa" class="btn-ghost is-hidden" title="將 3D 魔術方塊安裝為桌面獨立視窗 App（支援離線遊玩）">安裝 App</button>
-          <button type="button" id="btn-help" class="btn-ghost">說明</button>
-        </div>
-      </header>
-
-      <!-- 打亂公式條（有打亂序列時顯示，緊貼頂部列下方不遮擋方塊） -->
-      <div id="scramble-bar" class="scramble-bar glass-panel is-hidden" aria-label="打亂公式">
-        <span class="scramble-tag">打亂公式</span>
-        <span id="scramble-text" class="scramble-text tabular-nums"></span>
       </div>
+
+      <!-- 手機版底部工具抽屜遮罩 -->
+      <div id="mobile-sheet-backdrop" class="mobile-sheet-backdrop is-hidden" aria-hidden="true"></div>
 
       <!-- 輕量非阻塞 Toast 提示（例如手把斷線提示，絕不中斷計時） -->
       <div id="toast-banner" class="toast-banner glass-panel is-hidden" role="status" aria-live="polite"></div>
@@ -106,8 +161,12 @@
       <!-- 左側公式學習路徑與教學播放器抽屜（階段 7） -->
       <aside id="formula-panel" class="formula-panel glass-panel is-hidden" aria-label="公式庫與互動教學"></aside>
 
-      <!-- 左側工具直欄：2D 六面展開圖＋18 方向直覺操控盤（教學模式自動移至右側不與公式面板重疊） -->
-      <div class="left-dock">
+      <!-- 左側工具直欄：2D 六面展開圖＋18 方向直覺操控盤（兩者皆開時自動以頁籤單卡切換，絕不爆版出捲軸） -->
+      <div class="left-dock" id="left-dock">
+        <div id="left-dock-tabs" class="left-dock-tabs glass-panel is-hidden" role="tablist" aria-label="左側輔助面板切換">
+          <button type="button" id="left-tab-net" class="ld-tab is-active" role="tab" aria-selected="true">2D 展開圖</button>
+          <button type="button" id="left-tab-dirpad" class="ld-tab" role="tab" aria-selected="false">18 方向操控盤</button>
+        </div>
         <aside id="net-card" class="net-card glass-panel is-hidden" aria-label="即時 2D 六面展開圖">
           <div class="net-card-header">
             <span>2D 六面展開圖</span>
@@ -238,33 +297,33 @@
       <!-- 操作說明彈窗 -->
       <div id="help-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
         <div class="modal-card help-card glass-panel">
+          <span class="modal-kicker">CONTROLS &amp; SHORTCUTS</span>
           <h2 id="help-title" class="modal-title">操作說明</h2>
           <div class="help-grid help-grid-3">
             <div class="help-section">
-              <h3>滑鼠操作</h3>
+              <h3>滑鼠與觸控</h3>
               <ul>
-                <li><strong>左鍵拖貼紙</strong>：依拖曳方向轉動對應層（放開自動吸附 90°）</li>
-                <li><strong>左鍵拖背景／右鍵拖曳</strong>：自由旋轉觀察六面視角</li>
+                <li><strong>拖曳貼紙</strong>：依方向轉動對應層（放開自動吸附 90°）</li>
+                <li><strong>拖曳背景／右鍵</strong>：自由旋轉觀察六面視角</li>
                 <li><strong>滾輪</strong>：縮放視角距離</li>
               </ul>
             </div>
             <div class="help-section">
-              <h3>鍵盤操作</h3>
+              <h3>鍵盤快捷鍵</h3>
               <ul>
-                <li><strong>記號模式</strong>：<code>U D L R F B</code> 順時針、<code>Shift</code> 逆時針、<code>Alt+面鍵</code> 寬轉（Rw）、數字鍵 <code>1/2/3</code> 切換層深度</li>
-                <li><strong>競速模式（csTimer）</strong>：<code>F/J</code>=U'/U、<code>D/E</code>=L/L'、<code>I/K</code>=R/R'、<code>S/L</code>=D/D'、<code>H/G</code>=F/F'、<code>W/O</code>=B/B'、<code>A/;</code>=y'/y</li>
-                <li><strong>Undo / Redo</strong>：<code>Ctrl+Z</code> 或 <code>Backspace</code> 復原；<code>Ctrl+Y</code> 重做</li>
-                <li><strong>系統鍵</strong>：<code>Space</code> 打亂／跳過打亂；<code>Esc</code> / <code>P</code> 暫停／關閉視窗</li>
+                <li><strong>記號模式</strong>：<kbd>U</kbd> <kbd>D</kbd> <kbd>L</kbd> <kbd>R</kbd> <kbd>F</kbd> <kbd>B</kbd> 順轉、<kbd>Shift</kbd> 逆轉、<kbd>Alt</kbd> 寬轉、<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切層深</li>
+                <li><strong>競速模式</strong>：<kbd>F</kbd>/<kbd>J</kbd>=U'/U、<kbd>I</kbd>/<kbd>K</kbd>=R/R'、<kbd>D</kbd>/<kbd>E</kbd>=L/L'、<kbd>H</kbd>/<kbd>G</kbd>=F/F'、<kbd>A</kbd>/<kbd>;</kbd>=y'/y</li>
+                <li><strong>復原／重做</strong>：<kbd>Ctrl+Z</kbd> / <kbd>Backspace</kbd> 復原；<kbd>Ctrl+Y</kbd> 重做</li>
+                <li><strong>系統鍵</strong>：<kbd>Space</kbd> 打亂／跳過；<kbd>Esc</kbd> / <kbd>P</kbd> 暫停；<kbd>V</kbd> 看底面</li>
               </ul>
             </div>
             <div class="help-section">
               <h3>PS5 DualSense 手把</h3>
               <ul>
-                <li><strong>面轉</strong>：<code>△</code>=U、<code>✕</code>=D、<code>□</code>=L、<code>○</code>=R、<code>R1</code>=F、<code>L1</code>=B</li>
-                <li><strong>修飾</strong>：按住 <code>L2</code> 逆時針、<code>R2</code> 180°</li>
-                <li><strong>十字鍵</strong>：上／下切換層深與寬層、左／右整顆 <code>y'/y</code> 旋轉</li>
-                <li><strong>搖桿</strong>：左搖桿轉視角、右搖桿縮放、<code>L3</code> 重置視角</li>
-                <li><strong>功能</strong>：<code>Create</code> 打亂、<code>觸控板</code> Undo、<code>Options</code> 選單模式（十字鍵＋<code>✕</code>確認／<code>○</code>返回）</li>
+                <li><strong>面轉</strong>：<kbd>△</kbd> U、<kbd>✕</kbd> D、<kbd>□</kbd> L、<kbd>○</kbd> R、<kbd>R1</kbd> F、<kbd>L1</kbd> B</li>
+                <li><strong>修飾</strong>：按住 <kbd>L2</kbd> 逆時針、<kbd>R2</kbd> 180°</li>
+                <li><strong>十字鍵</strong>：↑↓ 切換外／中／寬層、←→ 左右轉；<kbd>L2</kbd>+↑↓ 上下翻、<kbd>R2</kbd>+↑↓ 翻面</li>
+                <li><strong>搖桿與功能</strong>：左搖桿轉視角、右搖桿縮放、<kbd>Options</kbd> 選單、<kbd>Create</kbd> 打亂</li>
               </ul>
             </div>
           </div>

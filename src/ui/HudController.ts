@@ -189,6 +189,15 @@ export class HudController {
   private notationFormatter: (sequence: string) => string = (seq) => seq;
   private lastScrambleRaw = '';
   private lastSolvedScrambleRaw = '';
+  private netPanelOpen = false;
+  private dirPadPanelOpen = false;
+  private activeLeftDockTab: 'net' | 'dirpad' = 'net';
+  private leftDockEl: HTMLElement | null = null;
+  private leftDockTabsEl: HTMLElement | null = null;
+  private leftTabNetBtn: HTMLButtonElement | null = null;
+  private leftTabDirPadBtn: HTMLButtonElement | null = null;
+  private netCardEl: HTMLElement | null = null;
+  private dirPadCardEl: HTMLElement | null = null;
 
   constructor(callbacks: HudCallbacks) {
     this.sizeButtons = Array.from(
@@ -337,27 +346,62 @@ export class HudController {
     blurOnClick(this.kbModeBtn, () => callbacks.onToggleKeyboardMode());
     blurOnClick(this.camRelBtn, () => callbacks.onToggleCameraRelative());
 
-    // 窄螢幕（手機版）折疊工具選單開關
+    // 窄螢幕（手機版）底部抽屜（Bottom Sheet）選單開關
     const mobileMenuBtn = document.getElementById('btn-mobile-menu') as HTMLButtonElement | null;
+    const mobileSheetCloseBtn = document.getElementById(
+      'btn-mobile-sheet-close',
+    ) as HTMLButtonElement | null;
+    const mobileBackdrop = document.getElementById('mobile-sheet-backdrop');
     const topBarEl = document.querySelector<HTMLElement>('.top-bar');
     const topActionsEl = document.getElementById('top-actions-bar');
     if (mobileMenuBtn && topBarEl) {
       const setMobileMenuOpen = (open: boolean): void => {
         topBarEl.classList.toggle('is-mobile-menu-open', open);
+        document.body.classList.toggle('is-mobile-sheet-open', open);
+        mobileBackdrop?.classList.toggle('is-hidden', !open);
         mobileMenuBtn.setAttribute('aria-expanded', String(open));
         mobileMenuBtn.textContent = open ? '收合 ▴' : '選單 ▾';
       };
       blurOnClick(mobileMenuBtn, () => {
         setMobileMenuOpen(!topBarEl.classList.contains('is-mobile-menu-open'));
       });
+      if (mobileSheetCloseBtn) {
+        blurOnClick(mobileSheetCloseBtn, () => setMobileMenuOpen(false));
+      }
+      mobileBackdrop?.addEventListener('click', () => setMobileMenuOpen(false));
       if (topActionsEl) {
         topActionsEl.addEventListener('click', (e) => {
           const btn = (e.target as HTMLElement | null)?.closest('button');
-          if (btn && btn !== mobileMenuBtn && topBarEl.classList.contains('is-mobile-menu-open')) {
+          if (
+            btn &&
+            btn !== mobileMenuBtn &&
+            btn !== mobileSheetCloseBtn &&
+            topBarEl.classList.contains('is-mobile-menu-open')
+          ) {
             setMobileMenuOpen(false);
           }
         });
       }
+    }
+
+    // 左側雙面板：桌面版自動緊湊同時顯示；手機版以頁籤單卡切換避免爆版
+    this.leftDockEl = document.getElementById('left-dock');
+    this.leftDockTabsEl = document.getElementById('left-dock-tabs');
+    this.leftTabNetBtn = document.getElementById('left-tab-net') as HTMLButtonElement | null;
+    this.leftTabDirPadBtn = document.getElementById('left-tab-dirpad') as HTMLButtonElement | null;
+    this.netCardEl = document.getElementById('net-card');
+    this.dirPadCardEl = document.getElementById('direction-pad');
+    if (this.leftTabNetBtn) {
+      blurOnClick(this.leftTabNetBtn, () => {
+        this.activeLeftDockTab = 'net';
+        this.refreshLeftDockTabs();
+      });
+    }
+    if (this.leftTabDirPadBtn) {
+      blurOnClick(this.leftTabDirPadBtn, () => {
+        this.activeLeftDockTab = 'dirpad';
+        this.refreshLeftDockTabs();
+      });
     }
 
     // 首屏三入口
@@ -631,21 +675,55 @@ export class HudController {
     this.confirmModal.classList.add('is-hidden');
   }
 
-  /** 更新色盲友善模式與 2D 展開圖按鈕狀態 */
+  /** 更新色盲友善模式、2D 展開圖與 18 方向操控盤按鈕狀態（保留內嵌 SVG 圖示） */
   public syncColorblindButton(enabled: boolean): void {
     this.colorblindBtn.classList.toggle('is-active-mode', enabled);
     this.colorblindBtn.setAttribute('aria-pressed', String(enabled));
-    this.colorblindBtn.textContent = enabled ? '色盲：開' : '色盲';
+    this.colorblindBtn.title = enabled
+      ? '色盲友善標記：已開啟（點擊關閉）'
+      : '色盲友善標記（貼紙加上 U/D/F/B/R/L 字母與幾何圖騰）';
+    const labelEl = this.colorblindBtn.querySelector('.btn-icon-label');
+    if (labelEl) {
+      labelEl.textContent = enabled ? '色盲：開' : '色盲標記';
+    }
   }
 
   public syncNetButton(visible: boolean): void {
     this.netBtn.classList.toggle('is-active-mode', visible);
     this.netBtn.setAttribute('aria-pressed', String(visible));
+    if (visible && !this.netPanelOpen) {
+      this.activeLeftDockTab = 'net';
+    }
+    this.netPanelOpen = visible;
+    this.refreshLeftDockTabs();
   }
 
   public syncDirPadButton(visible: boolean): void {
     this.dirPadBtn.classList.toggle('is-active-mode', visible);
     this.dirPadBtn.setAttribute('aria-pressed', String(visible));
+    if (visible && !this.dirPadPanelOpen) {
+      this.activeLeftDockTab = 'dirpad';
+    }
+    this.dirPadPanelOpen = visible;
+    this.refreshLeftDockTabs();
+  }
+
+  private refreshLeftDockTabs(): void {
+    const bothOpen = this.netPanelOpen && this.dirPadPanelOpen;
+    this.leftDockEl?.classList.toggle('has-both-panels', bothOpen);
+    this.leftDockTabsEl?.classList.toggle('is-hidden', !bothOpen);
+    if (bothOpen) {
+      const showNet = this.activeLeftDockTab === 'net';
+      this.leftTabNetBtn?.classList.toggle('is-active', showNet);
+      this.leftTabNetBtn?.setAttribute('aria-selected', String(showNet));
+      this.leftTabDirPadBtn?.classList.toggle('is-active', !showNet);
+      this.leftTabDirPadBtn?.setAttribute('aria-selected', String(!showNet));
+      this.netCardEl?.classList.toggle('is-dock-tab-hidden', !showNet);
+      this.dirPadCardEl?.classList.toggle('is-dock-tab-hidden', showNet);
+    } else {
+      this.netCardEl?.classList.remove('is-dock-tab-hidden');
+      this.dirPadCardEl?.classList.remove('is-dock-tab-hidden');
+    }
   }
 
   public syncCoachButton(visible: boolean): void {
@@ -792,11 +870,16 @@ export class HudController {
     this.pauseOverlay.classList.toggle('is-hidden', snapshot.phase !== 'PAUSED');
   }
 
-  /** 切換教學模式時更新頂部按鈕狀態並隔離自由模式按鈕 */
+  /** 切換教學模式時更新頂部按鈕狀態並隔離自由模式按鈕（保留內嵌 SVG 圖示） */
   public setTeachingModeActive(active: boolean): void {
     document.body.classList.toggle('is-teaching-mode', active);
     this.formulaBtn.classList.toggle('is-active-mode', active);
-    this.formulaBtn.textContent = active ? '回自由遊玩' : '學公式';
+    const labelEl = this.formulaBtn.querySelector('.btn-label');
+    if (labelEl) {
+      labelEl.textContent = active ? '回自由遊玩' : '學公式';
+    } else {
+      this.formulaBtn.textContent = active ? '回自由遊玩' : '學公式';
+    }
     this.scrambleBtn.disabled = active;
     this.resetBtn.disabled = active;
     for (const btn of this.sizeButtons) {
@@ -868,9 +951,16 @@ export class HudController {
     if (playerNotations.length === 0) {
       const empty = document.createElement('span');
       empty.className = 'history-empty';
-      empty.textContent = canUndo
-        ? '開始還原，或按 Ctrl+Z / Backspace 逐步退回打亂'
-        : '按空白鍵打亂開局，或直接拖曳貼紙／鍵盤自由試轉';
+      const isNarrow = window.innerWidth <= 768;
+      if (isNarrow) {
+        empty.textContent = canUndo
+          ? '滑動貼紙還原，或點選單復原'
+          : '點「打亂」或滑動貼紙試轉';
+      } else {
+        empty.textContent = canUndo
+          ? '開始還原，或按 Ctrl+Z / Backspace 退回'
+          : '按空白鍵打亂開局，或拖曳貼紙自由試轉';
+      }
       this.historyListEl.appendChild(empty);
       return;
     }

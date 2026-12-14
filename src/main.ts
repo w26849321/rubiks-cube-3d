@@ -134,7 +134,7 @@ function applyBackgroundAppearance(config: AppearanceConfig): void {
     document.body.style.backgroundPosition = 'center';
     document.body.style.backgroundRepeat = 'no-repeat';
   } else {
-    document.body.style.backgroundImage = `radial-gradient(circle at 50% 45%, ${config.bgCenter} 0%, ${config.bgEdge} 100%)`;
+    document.body.style.backgroundImage = `radial-gradient(ellipse 68% 60% at 50% 42%, ${config.bgCenter} 0%, ${config.bgEdge} 88%)`;
     document.body.style.backgroundSize = '';
     document.body.style.backgroundPosition = '';
     document.body.style.backgroundRepeat = '';
@@ -209,9 +209,10 @@ function bootstrap(): void {
     appearance.faceColors,
     appearance.faceImages,
     appearance.stickerImageMode,
+    appearance.surfaceFinish,
   );
   rubiksMesh.setColorblindMode(colorblindMode);
-  gizmo.setFaceColors(appearance.faceColors);
+  gizmo.setFaceColors(appearance.faceColors, activeCubeState);
   netView.setFaceColors(appearance.faceColors);
   netView.setColorblind(colorblindMode);
   netView.setVisible(loadSavedNetVisible(), activeCubeState);
@@ -430,6 +431,7 @@ function bootstrap(): void {
         appearance.faceColors,
         appearance.faceImages,
         appearance.stickerImageMode,
+        appearance.surfaceFinish,
       );
       rubiksMesh.setColorblindMode(colorblindMode);
       sceneManager.add(rubiksMesh.group);
@@ -963,6 +965,7 @@ function bootstrap(): void {
       next.faceColors,
       next.faceImages,
       next.stickerImageMode,
+      next.surfaceFinish,
     );
     gizmo.setFaceColors(next.faceColors, activeCubeState);
     netView.setFaceColors(next.faceColors, activeCubeState);
