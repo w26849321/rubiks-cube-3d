@@ -239,7 +239,18 @@ export class FormulaPanel {
       btn.addEventListener('click', () => {
         btn.blur();
         this.activeLevel = level;
-        this.render();
+        const targetList =
+          level === 'L3' && this.l3SubFilter !== 'all'
+            ? list.filter((f) => f.category.includes(this.l3SubFilter))
+            : list;
+        const firstInTab = targetList[0] ?? list[0];
+        // 切換流派分頁時同步更新上方詳情卡與 3D 擺盤至該分頁第一筆，避免停留在上一分頁公式
+        if (firstInTab && this.trainer.getFormula()?.level !== level) {
+          this.clearFollowFeedback();
+          this.callbacks.onSelectFormula(firstInTab);
+        } else {
+          this.render();
+        }
       });
       tabs.appendChild(btn);
     }
@@ -293,7 +304,17 @@ export class FormulaPanel {
             def.id === this.l3SubFilter ? 'fp-speed-btn is-active' : 'fp-speed-btn',
             () => {
               this.l3SubFilter = def.id;
-              this.render();
+              const nextFiltered =
+                def.id === 'all'
+                  ? rawLevelFormulas
+                  : rawLevelFormulas.filter((f) => f.category.includes(def.id));
+              const cur = this.trainer.getFormula();
+              if (nextFiltered.length > 0 && (!cur || !nextFiltered.some((f) => f.id === cur.id))) {
+                this.clearFollowFeedback();
+                this.callbacks.onSelectFormula(nextFiltered[0]);
+              } else {
+                this.render();
+              }
             },
           ),
         );

@@ -128,6 +128,7 @@ export class CoachPanel {
   private settingsExpanded = false;
   private lastSnapshot: CoachGuideSnapshot | null = null;
   private lastState: CubeState | null = null;
+  private lastIsScrambling = false;
   private controlPref: ControlHintPreference = loadControlHintPref();
 
   constructor(root: HTMLElement, callbacks: CoachPanelCallbacks) {
@@ -143,13 +144,16 @@ export class CoachPanel {
     visible: boolean,
     snapshot?: CoachGuideSnapshot,
     state?: CubeState,
+    isScrambling?: boolean,
   ): void {
     this.visible = visible;
     this.root.classList.toggle('is-hidden', !visible);
+    document.body.classList.toggle('is-mobile-coach-open', visible);
     if (snapshot) this.lastSnapshot = snapshot;
     if (state) this.lastState = state;
+    if (isScrambling !== undefined) this.lastIsScrambling = isScrambling;
     if (visible && this.lastSnapshot && this.lastState) {
-      this.render(this.lastSnapshot, this.lastState);
+      this.render(this.lastSnapshot, this.lastState, this.lastIsScrambling);
     }
   }
 
@@ -170,9 +174,14 @@ export class CoachPanel {
     };
   }
 
-  public render(snapshot?: CoachGuideSnapshot, state?: CubeState): void {
+  public render(
+    snapshot?: CoachGuideSnapshot,
+    state?: CubeState,
+    isScrambling?: boolean,
+  ): void {
     if (snapshot) this.lastSnapshot = snapshot;
     if (state) this.lastState = state;
+    if (isScrambling !== undefined) this.lastIsScrambling = isScrambling;
     if (!this.visible || !this.lastSnapshot || !this.lastState) return;
 
     const snap = this.lastSnapshot;
@@ -197,9 +206,12 @@ export class CoachPanel {
     const heading = document.createElement('strong');
     heading.textContent = '即時公式提醒';
     const badge = document.createElement('span');
-    badge.className =
-      advice.stageId === 'SOLVED' ? 'coach-badge is-solved' : 'coach-badge';
-    badge.textContent = advice.stepBadge;
+    badge.className = this.lastIsScrambling
+      ? 'coach-badge is-scrambling'
+      : advice.stageId === 'SOLVED'
+        ? 'coach-badge is-solved'
+        : 'coach-badge';
+    badge.textContent = this.lastIsScrambling ? '打亂中' : advice.stepBadge;
     titleWrap.append(heading, badge);
 
     const closeBtn = document.createElement('button');
@@ -215,6 +227,35 @@ export class CoachPanel {
 
     header.append(titleWrap, closeBtn);
     this.root.appendChild(header);
+
+    // 打亂進行中：暫停顯示舊階段（避免打亂時誤顯示「已完成 100%」），待打亂結束後自動重算
+    if (this.lastIsScrambling) {
+      const scrambleWrap = document.createElement('div');
+      scrambleWrap.className = 'coach-progress-wrap';
+
+      const scrambleTitle = document.createElement('div');
+      scrambleTitle.className = 'coach-stage-title';
+      scrambleTitle.textContent = '打亂中，完成後自動分析…';
+
+      const scrambleSub = document.createElement('div');
+      scrambleSub.className = 'coach-stage-sub';
+      scrambleSub.textContent = '正在執行隨機打亂序列，稍候即時顯示下一步指引';
+
+      const scrambleTrack = document.createElement('div');
+      scrambleTrack.className = 'coach-bar-track';
+      const scrambleFill = document.createElement('div');
+      scrambleFill.className = 'coach-bar-fill is-scrambling';
+      scrambleTrack.appendChild(scrambleFill);
+
+      scrambleWrap.append(scrambleTitle, scrambleSub, scrambleTrack);
+      this.root.appendChild(scrambleWrap);
+
+      const tip = document.createElement('p');
+      tip.className = 'coach-tip';
+      tip.textContent = '按空白鍵或再點一次「打亂」可立即跳過打亂動畫，直接進入計時還原。';
+      this.root.appendChild(tip);
+      return;
+    }
 
     // 進度條與階段摘要
     const progressWrap = document.createElement('div');

@@ -353,7 +353,10 @@ export class DragController {
       }
     }
 
-    this.getRubiksMesh().beginInteractiveDrag(axis, affectedIds);
+    const mesh = this.getRubiksMesh();
+    mesh.beginInteractiveDrag(axis, affectedIds);
+    // 鎖定拖曳轉軸瞬間，在該層外側顯示清晰發光方向弧形箭頭
+    mesh.showTurnArc(axis, layerIndex, direction, 0x38bdf8, 460, 1);
     session.locked = {
       axis,
       layerIndex,

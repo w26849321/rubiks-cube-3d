@@ -1580,6 +1580,12 @@ body.is-teaching-mode .coach-panel {
   color: #6ee7b7;
 }
 
+.coach-badge.is-scrambling {
+  background: var(--accent-soft);
+  border-color: var(--border-accent);
+  color: var(--accent-hover);
+}
+
 .coach-close-btn {
   appearance: none;
   border: none;
@@ -1632,6 +1638,27 @@ body.is-teaching-mode .coach-panel {
 
 .coach-bar-fill.is-solved {
   background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.coach-bar-fill.is-scrambling {
+  width: 100% !important;
+  background: linear-gradient(
+    90deg,
+    rgba(245, 158, 11, 0.35) 0%,
+    rgba(251, 191, 36, 0.95) 50%,
+    rgba(245, 158, 11, 0.35) 100%
+  );
+  background-size: 200% 100%;
+  animation: coach-scramble-shimmer 1.1s linear infinite;
+}
+
+@keyframes coach-scramble-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
 }
 
 .coach-tip {
@@ -3008,24 +3035,6 @@ body.is-teaching-mode .coach-panel {
 }
 
 @media (max-width: 1380px) {
-  .welcome-showcase {
-    padding: 20px 18px;
-    align-items: flex-end;
-    background: linear-gradient(
-      0deg,
-      rgba(8, 13, 24, 0.94) 0%,
-      rgba(10, 16, 30, 0.82) 44%,
-      rgba(10, 16, 30, 0.12) 72%,
-      rgba(10, 16, 30, 0) 100%
-    );
-  }
-
-  .welcome-hero {
-    max-width: 100%;
-    width: 100%;
-    gap: 10px;
-  }
-
   .top-hud-stack {
     left: 14px;
     right: 14px;
@@ -3265,9 +3274,16 @@ body.is-teaching-mode .coach-panel {
   }
 
   .scramble-bar {
+    width: 100%;
     max-width: 100%;
     padding: 4px 10px;
     gap: 6px;
+    overflow: hidden;
+  }
+
+  .scramble-text {
+    min-width: 0;
+    flex: 1;
   }
 
   .left-dock,
@@ -3299,13 +3315,68 @@ body.is-teaching-mode .coach-panel {
     max-width: 100%;
   }
 
+  /* 手機上下分割佈局：開啟「學公式」或「即時公式提醒」時，上方 44vh 完整留給可互動 3D 方塊，下方 56vh 為獨立捲動教學／提醒卡 */
+  body:not(.is-cover-mode).is-teaching-mode .scene-container,
+  body:not(.is-cover-mode).is-mobile-coach-open .scene-container {
+    top: 52px;
+    height: calc(44vh - 52px);
+    bottom: auto;
+  }
+
+  body:not(.is-cover-mode).is-teaching-mode .control-status-pill,
+  body:not(.is-cover-mode).is-teaching-mode .history-bar,
+  body:not(.is-cover-mode).is-teaching-mode .gizmo-card,
+  body:not(.is-cover-mode).is-teaching-mode .drag-hint,
+  body:not(.is-cover-mode).is-teaching-mode .left-dock,
+  body:not(.is-cover-mode).is-mobile-coach-open .control-status-pill,
+  body:not(.is-cover-mode).is-mobile-coach-open .history-bar,
+  body:not(.is-cover-mode).is-mobile-coach-open .gizmo-card,
+  body:not(.is-cover-mode).is-mobile-coach-open .drag-hint {
+    display: none !important;
+  }
+
+  body:not(.is-cover-mode).is-mobile-coach-open:not(.is-teaching-mode) .right-dock {
+    top: 44vh;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0;
+    z-index: 18;
+    pointer-events: auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body:not(.is-cover-mode).is-mobile-coach-open:not(.is-teaching-mode) .coach-panel {
+    width: 100%;
+    min-height: 100%;
+    border-radius: 18px 18px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
   .formula-panel {
-    top: 98px;
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
+    top: 44vh;
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: auto;
     z-index: 25;
+    border-radius: 18px 18px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 12px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .formula-panel .fp-list {
+    overflow: visible;
+    flex: 0 0 auto;
+    padding-right: 0;
   }
 
   .control-status-pill {

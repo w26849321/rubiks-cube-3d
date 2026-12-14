@@ -316,7 +316,11 @@ function bootstrap(): void {
   };
 
   const renderCoachView = (): void => {
-    coachPanel.render(coachGuide.getSnapshot(freeCubeState), freeCubeState);
+    coachPanel.render(
+      coachGuide.getSnapshot(freeCubeState),
+      freeCubeState,
+      gameSession.getPhase() === 'SCRAMBLING',
+    );
   };
 
   /** 全站記號顯示格式變更時，一次同步打亂列、歷史列、完成彈窗、教學面板與即時提醒 */
@@ -341,6 +345,7 @@ function bootstrap(): void {
     }
     const layerIds = getLayerCubieIds(teachingCubeState, nextCmd);
     rubiksMesh.setTeachingHighlights(layerIds, teachingTargetCubieIds);
+    rubiksMesh.setTeachingNextMoveArc(nextCmd);
   };
 
   const createFreeQueue = (state: CubeState): MoveQueue =>
@@ -373,7 +378,7 @@ function bootstrap(): void {
             ? coachGuide.onUndoMove(command, currentState)
             : coachGuide.onPlayerMove(command, currentState);
         if (!flushing) {
-          coachPanel.render(guideSnap, currentState);
+          coachPanel.render(guideSnap, currentState, false);
           // 偵測即時公式提醒階段推進（例如十字完成、第一層完成），播放木琴上行提示音
           const nextStage = guideSnap.advice.stageId;
           if (
@@ -467,7 +472,14 @@ function bootstrap(): void {
       animate: (command, affectedCubieIds, onComplete, durationMs) => {
         soundEngine.playMove({ isDouble: command.turns === 2, isScramble: false });
         if (command.layers.length < state.size && command.layers.length > 0) {
-          rubiksMesh.showTurnArc(command.axis, command.layers[0], command.direction, 0xfbbf24, 300);
+          rubiksMesh.showTurnArc(
+            command.axis,
+            command.layers[0],
+            command.direction,
+            0xfbbf24,
+            420,
+            command.turns,
+          );
         }
         rubiksMesh.animateMove(command, affectedCubieIds, onComplete, durationMs);
       },
@@ -814,6 +826,8 @@ function bootstrap(): void {
     gameSession.startScramble(notation, commands.length);
     syncHistoryHud(false);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
+    // 打亂開始瞬間立刻將即時公式提醒切換為「打亂中」，避免殘留「已完成 100%」
+    renderCoachView();
 
     freeQueue.enqueueMany(commands, {
       durationMs: getScrambleStepDuration(freeCubeState.size),
@@ -1011,7 +1025,12 @@ function bootstrap(): void {
   const handleToggleCoach = (): void => {
     const next = !coachPanel.isVisible();
     saveCoachVisible(next);
-    coachPanel.setVisible(next, coachGuide.getSnapshot(freeCubeState), freeCubeState);
+    coachPanel.setVisible(
+      next,
+      coachGuide.getSnapshot(freeCubeState),
+      freeCubeState,
+      gameSession.getPhase() === 'SCRAMBLING',
+    );
     hud.syncCoachButton(next);
   };
 

@@ -295,6 +295,10 @@ export class RubiksMesh {
     startTime: number;
     durationMs: number;
   } | null = null;
+  private teachingNextArc: {
+    group: THREE.Group;
+    material: THREE.MeshBasicMaterial;
+  } | null = null;
   private teachingHighlightActive = false;
 
   constructor(state: CubeState) {
@@ -485,64 +489,120 @@ export class RubiksMesh {
     this.hoverOverlayMesh.visible = true;
   }
 
-  /** 在轉動層外側顯示 260ms 淡出的半透明發光弧形箭頭（拖曳鎖軸或教學示範時呼叫） */
-  public showTurnArc(
+  /** 建立正對主相機象限的 3D 轉向發光弧形箭頭（嚴格對應右手定則旋轉方向） */
+  private buildTurnArcGroup(
     axis: Axis,
     layerIndex: number,
     direction: 1 | -1,
-    colorHex = 0x38bdf8,
-    durationMs = 260,
-  ): void {
-    this.clearTurnArc();
+    colorHex: number,
+    turns: 1 | 2 = 1,
+  ): { group: THREE.Group; material: THREE.MeshBasicMaterial } {
     const coord = (2 * layerIndex - (this.size - 1)) * (this.step / 2);
-    const radius = 1.96;
-    const arcSpan = Math.PI * 0.42;
+    const radius = 2.05;
+    const arcSpan = turns === 2 ? Math.PI * 0.64 : Math.PI * 0.52;
 
     const arcGroup = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
 
-    const tubeGeom = new THREE.TorusGeometry(radius, 0.036, 8, 28, arcSpan);
+    const tubeGeom = new THREE.TorusGeometry(radius, 0.062, 10, 32, arcSpan);
     const tubeMesh = new THREE.Mesh(tubeGeom, mat);
     tubeMesh.raycast = () => {};
     arcGroup.add(tubeMesh);
 
-    const headGeom = new THREE.ConeGeometry(0.11, 0.24, 12);
+    const headGeom = new THREE.ConeGeometry(0.16, 0.34, 14);
     const headMesh = new THREE.Mesh(headGeom, mat);
     headMesh.raycast = () => {};
     const endAngle = direction > 0 ? arcSpan : 0;
     headMesh.position.set(Math.cos(endAngle) * radius, Math.sin(endAngle) * radius, 0);
-    // 讓箭頭切線指向旋轉方向
+    // ConeGeometry 尖端預設指向 +Y，繞 Z 轉 endAngle 後指向 (-sin, cos) 即逆時針切線
     headMesh.rotation.z = direction > 0 ? endAngle : endAngle + Math.PI;
     arcGroup.add(headMesh);
 
-    // 預設 Torus 位於 XY 平面（繞 Z 軸），依旋轉軸轉向並平移至目標層高度
+    // 180° 雙轉額外在中段補第二枚同向箭頭，直覺傳達「轉兩次／180°」
+    if (turns === 2) {
+      const midHeadGeom = new THREE.ConeGeometry(0.135, 0.28, 12);
+      const midHead = new THREE.Mesh(midHeadGeom, mat);
+      midHead.raycast = () => {};
+      const midAngle = arcSpan * 0.5;
+      midHead.position.set(Math.cos(midAngle) * radius, Math.sin(midAngle) * radius, 0);
+      midHead.rotation.z = direction > 0 ? midAngle : midAngle + Math.PI;
+      arcGroup.add(midHead);
+    }
+
+    // 預設 Torus 位於 XY 平面（繞 +Z 軸）：依旋轉軸轉向並固定朝向第一象限主相機，避免被方塊背面遮擋
     if (axis === 'z') {
       arcGroup.position.set(0, 0, coord);
-      arcGroup.rotation.z = Math.PI * 0.22;
+      arcGroup.rotation.z = Math.PI * 0.02;
     } else if (axis === 'y') {
       arcGroup.rotation.x = -Math.PI / 2;
       arcGroup.position.set(0, coord, 0);
-      arcGroup.rotation.z = Math.PI * 0.15;
+      arcGroup.rotation.z = -Math.PI * 0.52;
     } else {
       arcGroup.rotation.y = Math.PI / 2;
       arcGroup.position.set(coord, 0, 0);
-      arcGroup.rotation.z = Math.PI * 0.18;
+      arcGroup.rotation.z = Math.PI * 0.48;
     }
 
-    this.group.add(arcGroup);
+    return { group: arcGroup, material: mat };
+  }
+
+  /** 在轉動層外側顯示淡出的發光弧形箭頭（拖曳鎖軸或教學示範時呼叫） */
+  public showTurnArc(
+    axis: Axis,
+    layerIndex: number,
+    direction: 1 | -1,
+    colorHex = 0x38bdf8,
+    durationMs = 460,
+    turns: 1 | 2 = 1,
+  ): void {
+    this.clearTurnArc();
+    const built = this.buildTurnArcGroup(axis, layerIndex, direction, colorHex, turns);
+    this.group.add(built.group);
     this.turnArc = {
-      group: arcGroup,
-      material: mat,
+      group: built.group,
+      material: built.material,
       startTime: performance.now(),
       durationMs,
     };
+  }
+
+  /** 設定教學模式「當前下一步」的常駐呼吸 3D 方向弧形箭頭（清楚指出待轉層與方向） */
+  public setTeachingNextMoveArc(command: MoveCommand | null): void {
+    this.clearTeachingNextMoveArc();
+    if (!command || command.layers.length === 0) return;
+    // 取待轉層最外側（或唯一層）作為弧線高度，讓單層／寬層皆有明確指引
+    const targetLayer =
+      command.layers.length === this.size
+        ? Math.floor(this.size / 2)
+        : command.layers[0];
+    const built = this.buildTurnArcGroup(
+      command.axis,
+      targetLayer,
+      command.direction,
+      0xfbbf24,
+      command.turns,
+    );
+    this.group.add(built.group);
+    this.teachingNextArc = built;
+  }
+
+  private clearTeachingNextMoveArc(): void {
+    if (!this.teachingNextArc) return;
+    this.group.remove(this.teachingNextArc.group);
+    this.teachingNextArc.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
+    this.teachingNextArc.material.dispose();
+    this.teachingNextArc = null;
   }
 
   private clearTurnArc(): void {
@@ -720,10 +780,16 @@ export class RubiksMesh {
       }
     }
 
-    // 教學模式目標塊柔和呼吸發光
+    // 教學模式待轉層柔和呼吸發光與常駐方向弧形箭頭脈動
     if (this.teachingHighlightActive) {
-      this.targetOutlineMaterial.opacity = 0.42 + 0.34 * (0.5 + 0.5 * Math.sin(now * 0.006));
-      this.layerHighlightMaterial.opacity = 0.13 + 0.06 * (0.5 + 0.5 * Math.sin(now * 0.005));
+      this.targetOutlineMaterial.opacity = 0.56 + 0.34 * (0.5 + 0.5 * Math.sin(now * 0.006));
+      this.layerHighlightMaterial.opacity = 0.15 + 0.08 * (0.5 + 0.5 * Math.sin(now * 0.005));
+    }
+    if (this.teachingNextArc) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.0065);
+      this.teachingNextArc.material.opacity = 0.62 + 0.34 * pulse;
+      const sc = 1 + 0.03 * pulse;
+      this.teachingNextArc.group.scale.set(sc, sc, sc);
     }
 
     // 表面高光掃光脈衝
@@ -743,10 +809,10 @@ export class RubiksMesh {
       }
     }
 
-    // 轉層發光弧形箭頭 260ms 淡出
+    // 轉層發光弧形箭頭淡出
     if (this.turnArc) {
       const at = Math.min(1, Math.max(0, (now - this.turnArc.startTime) / this.turnArc.durationMs));
-      this.turnArc.material.opacity = 0.72 * (1 - at);
+      this.turnArc.material.opacity = 0.92 * (1 - at * at);
       if (at >= 1) {
         this.clearTurnArc();
       }
@@ -780,18 +846,17 @@ export class RubiksMesh {
   }
 
   /**
-   * 教學模式 3D 視覺輔助（SPEC §7 & §12 第 2 輪）：
-   * - layerCubieIds：當前下一步待轉層加上柔和青藍高亮
-   * - targetCubieIds：本公式實際會移動／翻轉的目標塊加上琥珀橘描邊
-   * 兩者皆停用 raycast，絕不干擾滑鼠拖曳貼紙操作。
+   * 教學模式 3D 視覺輔助：
+   * - 嚴格將微光罩與呼吸亮金外框都標示在「當前下一步待轉層（layerCubieIds）」，
+   *   確保畫面視覺與文字指令（如「請執行：U」）百分之百一致，不再因其他非轉動塊誤導新手。
+   * - 兩者皆停用 raycast，絕不干擾滑鼠拖曳貼紙操作。
    */
   public setTeachingHighlights(
     layerCubieIds: readonly number[],
-    targetCubieIds: readonly number[],
+    _targetCubieIds: readonly number[],
   ): void {
-    this.teachingHighlightActive = layerCubieIds.length > 0 || targetCubieIds.length > 0;
+    this.teachingHighlightActive = layerCubieIds.length > 0;
     const layerSet = new Set(layerCubieIds);
-    const targetSet = new Set(targetCubieIds);
 
     for (const [id, cubieGroup] of this.cubieMap.entries()) {
       const wantLayer = layerSet.has(id);
@@ -804,9 +869,8 @@ export class RubiksMesh {
       }
       if (overlay) overlay.visible = wantLayer;
 
-      const wantTarget = targetSet.has(id);
       let outline = this.targetOutlineMap.get(id);
-      if (wantTarget && !outline) {
+      if (wantLayer && !outline) {
         outline = new THREE.LineSegments(
           this.targetOutlineGeometry,
           this.targetOutlineMaterial,
@@ -815,13 +879,14 @@ export class RubiksMesh {
         cubieGroup.add(outline);
         this.targetOutlineMap.set(id, outline);
       }
-      if (outline) outline.visible = wantTarget;
+      if (outline) outline.visible = wantLayer;
     }
   }
 
-  /** 清除全部教學層高亮與目標塊描邊 */
+  /** 清除全部教學層高亮、外框描邊與常駐方向弧形箭頭 */
   public clearTeachingHighlights(): void {
     this.teachingHighlightActive = false;
+    this.clearTeachingNextMoveArc();
     for (const overlay of this.layerOverlayMap.values()) {
       overlay.visible = false;
     }
@@ -1026,6 +1091,7 @@ export class RubiksMesh {
     this.finishActiveAnimationImmediately();
     this.setHoveredSticker(null);
     this.clearTurnArc();
+    this.clearTeachingNextMoveArc();
     this.hoverOverlayMaterial.dispose();
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();

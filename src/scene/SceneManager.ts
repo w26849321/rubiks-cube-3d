@@ -49,6 +49,7 @@ export class SceneManager {
   public readonly controls: OrbitControls;
 
   private readonly container: HTMLElement;
+  private resizeObserver: ResizeObserver | null = null;
   private readonly shadowGeometry: THREE.PlaneGeometry;
   private readonly shadowTexture: THREE.CanvasTexture;
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
@@ -167,6 +168,13 @@ export class SceneManager {
     this.scene.add(this.dustPoints);
 
     window.addEventListener('resize', this.handleResize);
+    // 監聽容器本身尺寸變化（例如手機開啟教學／提醒上下分割佈局時 #scene-container 高度切換為上半部 44vh）
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.container);
+    }
   }
 
   private setupLights(): void {
@@ -239,8 +247,8 @@ export class SceneManager {
   public setCoverShowcaseView(): void {
     this.cameraTween = null;
     if (window.innerWidth > 768) {
-      this.controls.target.set(-1.35, 0, 0);
-      this.camera.position.set(5.1, 3.8, 6.9);
+      this.controls.target.set(-1.55, 0, 0);
+      this.camera.position.set(5.15, 3.85, 7.1);
     } else {
       this.controls.target.set(0, -0.35, 0);
       this.camera.position.set(5.65, 4.55, 6.25);
@@ -369,10 +377,16 @@ export class SceneManager {
     event.preventDefault();
   };
 
-  /** 依畫面長寬比自動微調垂直 FOV：橫向維持 40°，直向手機螢幕（aspect < 1）自動拉遠視野避免左右邊緣裁切 */
+  /**
+   * 依容器長寬比與高度自動微調垂直 FOV：
+   * - 桌面橫向維持 40°
+   * - 直向手機全螢幕（aspect < 1）自動拉遠視野避免左右裁切
+   * - 手機上下分割教學／提醒模式（窄螢幕且高度較矮）略微放寬至 45°～52°，確保 3D 方塊完整置中且好拖曳
+   */
   private updateResponsiveFov(width: number, height: number): void {
     const aspect = width / Math.max(height, 1);
-    const baseFov = 40;
+    const isMobileSplit = window.innerWidth <= 768 && height <= 430;
+    const baseFov = isMobileSplit ? 46 : 40;
     if (aspect < 1) {
       const halfRad = THREE.MathUtils.degToRad(baseFov / 2);
       const portraitFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfRad) / Math.max(aspect, 0.45)));
@@ -397,6 +411,10 @@ export class SceneManager {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     this.controls.removeEventListener('start', this.handleControlsStart);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.controls.dispose();
