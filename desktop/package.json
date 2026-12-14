@@ -1,6 +1,6 @@
 {
   "name": "rubiks-cube-3d-desktop",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "3D 魔術方塊 Windows 桌面版（支援 3x3 / 4x4 / 5x5、滑鼠拖曳、鍵盤、PS5 手把與即時公式提醒）",
   "author": "w26849321",

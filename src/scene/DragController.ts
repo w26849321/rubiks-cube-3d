@@ -183,6 +183,7 @@ export class DragController {
   }
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
+    this.getRubiksMesh().setHoveredSticker(null);
     // 僅左鍵觸發轉層；右鍵與中鍵直接交由 OrbitControls 處理轉視角／縮放
     if (event.button !== 0) return;
     if (this.canDrag && !this.canDrag()) return;
@@ -243,7 +244,14 @@ export class DragController {
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
     const session = this.session;
-    if (!session || event.pointerId !== session.pointerId) return;
+    if (!session) {
+      // 未拖曳時進行輕量 3D 貼紙 Hover 微高亮偵測（傳達「可直接抓起來轉」）
+      if (event.pointerType === 'mouse') {
+        this.updateHoverHighlight(event);
+      }
+      return;
+    }
+    if (event.pointerId !== session.pointerId) return;
 
     const dx = event.clientX - session.startX;
     const dy = event.clientY - session.startY;
@@ -334,6 +342,9 @@ export class DragController {
     const state = this.getCubeState();
     const axisIdx = AXIS_INDEX[axis];
     const layerIndex = layerIndexFromCoord(session.cubiePosition[axisIdx], state.size);
+
+    // 拖曳剛鎖定轉軸與方向瞬間，於該層外側閃現發光方向弧光箭頭
+    this.getRubiksMesh().showTurnArc(axis, layerIndex, direction);
 
     const affectedIds: number[] = [];
     for (const c of state.getCubies()) {
@@ -434,8 +445,46 @@ export class DragController {
     this.abortSession();
   };
 
+  private updateHoverHighlight(event: PointerEvent): void {
+    const rubiksMesh = this.getRubiksMesh();
+    const canvas = this.sceneManager.renderer.domElement;
+    if (
+      (this.canDrag && !this.canDrag()) ||
+      this.getMoveQueue().isBusy ||
+      rubiksMesh.isBusy
+    ) {
+      rubiksMesh.setHoveredSticker(null);
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (
+      rect.width === 0 ||
+      rect.height === 0 ||
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    ) {
+      rubiksMesh.setHoveredSticker(null);
+      return;
+    }
+    this.pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.sceneManager.camera);
+    const hits = this.raycaster.intersectObjects(rubiksMesh.group.children, true);
+    const topHit = hits[0]?.object;
+    if (topHit instanceof THREE.Mesh && topHit.userData?.localNormal) {
+      rubiksMesh.setHoveredSticker(topHit);
+      canvas.style.cursor = 'pointer';
+    } else {
+      rubiksMesh.setHoveredSticker(null);
+      canvas.style.cursor = '';
+    }
+  }
+
   /** 外部強制中止進行中的拖曳（例如 Reset 或切換尺寸時） */
   public cancelActiveDrag(): void {
+    this.getRubiksMesh().setHoveredSticker(null);
     this.abortSession();
   }
 

@@ -1,4 +1,5 @@
 import './styles/theme.css';
+import { SoundEngine } from './audio/SoundEngine';
 import type { AppearanceConfig } from './core/AppearanceConfig';
 import { CoachGuideTracker } from './core/CoachGuideTracker';
 import { CubeState, layerIndexFromCoord } from './core/CubeState';
@@ -37,6 +38,7 @@ import {
   resolveIntuitiveMove,
   type CameraCubeBasis,
 } from './scene/CameraRelativeMapper';
+import { CubeAssemblyAnimator } from './scene/CubeAssemblyAnimator';
 import { DragController } from './scene/DragController';
 import { OrientationGizmo } from './scene/OrientationGizmo';
 import { RubiksMesh } from './scene/RubiksMesh';
@@ -69,6 +71,7 @@ import {
   saveKeyboardMode,
 } from './ui/HudController';
 import { NetView, loadSavedNetVisible, saveNetVisible } from './ui/NetView';
+import { downloadSolvedPoster } from './ui/PosterGenerator';
 import { initPwaSupport } from './ui/pwaInstall';
 import {
   SettingsModal,
@@ -175,9 +178,25 @@ function bootstrap(): void {
     return;
   }
 
-  // 1. 場景與方位指示器
+  // 1. 場景、方位指示器、開局組裝動畫引擎與 Web Audio 磁力音效引擎
   const sceneManager = new SceneManager(sceneContainer);
   const gizmo = new OrientationGizmo(gizmoContainer);
+  const soundEngine = new SoundEngine();
+  const assemblyAnimator = new CubeAssemblyAnimator();
+
+  type ScenePhase = 'cover' | 'assembling' | 'idle' | 'scrambling' | 'playing' | 'celebrating';
+  let scenePhase: ScenePhase = 'cover';
+  let lastInteractionMs = performance.now();
+  let coverStartMs = performance.now();
+  let lastCoverDemoMoveMs = performance.now();
+  let coverDemoIdx = 0;
+  let lastCoachStageId = '';
+  let lastSolvedSummary: SolveSummary | null = null;
+  let lastSolvedIsNewBest = false;
+  let celebrationModalTimer: number | null = null;
+  let celebrationSpinTimer: number | null = null;
+  let pendingSolvedReveal: (() => void) | null = null;
+  const COVER_DEMO_TOKENS = ['R', 'U', "R'", "U'", 'F', "F'", 'L', "L'"];
 
   // 2. 自由遊玩狀態、成績紀錄與無障礙偏好（localStorage 安全容錯）
   const gameSession = new GameSession(3);
@@ -191,6 +210,13 @@ function bootstrap(): void {
   let colorblindMode = loadSavedColorblindMode();
   let celebrationEnabled = loadSavedCelebrationEnabled();
   let appearance: AppearanceConfig = loadStoredAppearance();
+  soundEngine.configure({
+    enabled: appearance.soundEnabled,
+    volume: appearance.soundVolume,
+    style: appearance.soundStyle,
+    finish: appearance.surfaceFinish,
+  });
+  sceneManager.setAmbientDustColor(appearance.bgCenter);
   let cameraRelativeControls = loadCameraRelativeKeyboard();
   let currentCameraBasis: CameraCubeBasis = computeCameraCubeBasis(sceneManager.camera);
   let lastBasisKey = '';
@@ -320,6 +346,12 @@ function bootstrap(): void {
   const createFreeQueue = (state: CubeState): MoveQueue =>
     new MoveQueue(state, {
       animate: (command, affectedCubieIds, onComplete, durationMs) => {
+        if (scenePhase !== 'cover') {
+          soundEngine.playMove({
+            isDouble: command.turns === 2,
+            isScramble: gameSession.getPhase() === 'SCRAMBLING',
+          });
+        }
         rubiksMesh.animateMove(command, affectedCubieIds, onComplete, durationMs);
       },
       onAbortActiveAnimation: () => {
@@ -332,7 +364,7 @@ function bootstrap(): void {
           netView.render(currentState);
           syncFacingBadge(true);
         }
-        if (gameSession.getPhase() === 'SCRAMBLING') {
+        if (scenePhase === 'cover' || gameSession.getPhase() === 'SCRAMBLING') {
           return;
         }
         const moveKind = pendingFreeMoveKinds.shift() ?? 'player';
@@ -342,6 +374,17 @@ function bootstrap(): void {
             : coachGuide.onPlayerMove(command, currentState);
         if (!flushing) {
           coachPanel.render(guideSnap, currentState);
+          // 偵測即時公式提醒階段推進（例如十字完成、第一層完成），播放木琴上行提示音
+          const nextStage = guideSnap.advice.stageId;
+          if (
+            moveKind === 'player' &&
+            lastCoachStageId &&
+            lastCoachStageId !== nextStage &&
+            nextStage !== 'SOLVED'
+          ) {
+            soundEngine.playCoachStageUp();
+          }
+          lastCoachStageId = nextStage;
         }
         const isSolved = currentState.isSolved();
         syncHistoryHud(isSolved);
@@ -354,17 +397,48 @@ function bootstrap(): void {
           const prevBest = computeBestMs(trialRecords, summary.size);
           const isNewBest = prevBest === null || Math.round(summary.elapsedMs) < prevBest;
           appendTrialRecord(summary, true);
+          lastSolvedSummary = summary;
+          lastSolvedIsNewBest = isNewBest;
 
           const bestMs = computeBestMs(trialRecords, summary.size);
           const ao5Ms = computeAoN(trialRecords, summary.size, 5);
 
-          if (celebrationEnabled && !prefersReducedMotion()) {
-            rubiksMesh.playCelebrationSpin();
-            celebrationEffect.trigger();
-          }
-
           hud.syncSession(gameSession.getSnapshot(performance.now()));
-          hud.showSolvedModal(summary, { isNewBest, bestMs, ao5Ms });
+
+          // 模組五：三段式破關慶祝演出（0s 掃光＋琶音＋計時彈跳 → 0.15s 跳躍自轉＋彩帶爆發 → 0.75s 彈出 SOLVED 結算卡）
+          const revealSolvedModal = (): void => {
+            if (celebrationModalTimer !== null) {
+              window.clearTimeout(celebrationModalTimer);
+              celebrationModalTimer = null;
+            }
+            if (celebrationSpinTimer !== null) {
+              window.clearTimeout(celebrationSpinTimer);
+              celebrationSpinTimer = null;
+            }
+            pendingSolvedReveal = null;
+            scenePhase = 'idle';
+            hud.showSolvedModal(summary, { isNewBest, bestMs, ao5Ms });
+          };
+
+          soundEngine.playSolvedFanfare(isNewBest);
+          hud.triggerTimerSolvedPop();
+
+          if (celebrationEnabled && !prefersReducedMotion()) {
+            scenePhase = 'celebrating';
+            pendingSolvedReveal = revealSolvedModal;
+            rubiksMesh.triggerSheenSweep(isNewBest ? 0xfef08a : 0x6ee7b7, 650);
+            celebrationSpinTimer = window.setTimeout(() => {
+              celebrationSpinTimer = null;
+              rubiksMesh.playCelebrationSpin(1150, 0.3);
+              celebrationEffect.trigger({
+                colors: Object.values(appearance.faceColors),
+                isNewBest,
+              });
+            }, 150);
+            celebrationModalTimer = window.setTimeout(revealSolvedModal, 750);
+          } else {
+            revealSolvedModal();
+          }
         } else if (!flushing) {
           gamepadController.vibrate('snap');
         }
@@ -374,10 +448,13 @@ function bootstrap(): void {
         gizmo.syncFromState(currentState);
         netView.render(currentState);
         syncFacingBadge(true);
+        if (scenePhase === 'cover') return;
         if (gameSession.getPhase() === 'SCRAMBLING') {
           gameSession.finishScramble();
+          scenePhase = 'idle';
           pendingFreeMoveKinds.length = 0;
           coachGuide.syncFromScratch(currentState);
+          lastCoachStageId = coachGuide.getSnapshot(currentState).advice.stageId;
           syncHistoryHud(currentState.isSolved());
           hud.syncSession(gameSession.getSnapshot(performance.now()));
         }
@@ -388,6 +465,10 @@ function bootstrap(): void {
   const createTeachingQueue = (state: CubeState): MoveQueue =>
     new MoveQueue(state, {
       animate: (command, affectedCubieIds, onComplete, durationMs) => {
+        soundEngine.playMove({ isDouble: command.turns === 2, isScramble: false });
+        if (command.layers.length < state.size && command.layers.length > 0) {
+          rubiksMesh.showTurnArc(command.axis, command.layers[0], command.direction, 0xfbbf24, 300);
+        }
         rubiksMesh.animateMove(command, affectedCubieIds, onComplete, durationMs);
       },
       onAbortActiveAnimation: () => {
@@ -588,12 +669,14 @@ function bootstrap(): void {
         break;
 
       case 'mistake':
+        soundEngine.playCoachError();
         gamepadController.vibrate('error');
         formulaPanel.setFollowFeedback(null);
         activeQueue.enqueue(command, { durationMs: 140 });
         break;
 
       case 'blocked_by_mistake':
+        soundEngine.playCoachError();
         gamepadController.vibrate('error');
         // 尚有未復原錯步：若來自拖曳則彈回原位並提示先復原該步
         rubiksMesh.cancelInteractiveDrag(() => {
@@ -610,14 +693,59 @@ function bootstrap(): void {
     }
   };
 
+  /** 啟動開局／切換階數魔術方塊組裝動畫（支援雙模式、reduced-motion 降級、一鍵跳過與強制精準歸位） */
+  const runAssemblySequence = (fast: boolean, onDone?: () => void): void => {
+    assemblyAnimator.cancel();
+    dragController.cancelActiveDrag();
+    rubiksMesh.finishActiveAnimationImmediately();
+    rubiksMesh.setVisualPose(0, 0);
+    rubiksMesh.syncFromState(activeCubeState);
+
+    if (appearance.assemblyStyle === 'off') {
+      scenePhase = 'idle';
+      onDone?.();
+      return;
+    }
+
+    scenePhase = 'assembling';
+    hud.setAssemblySkipVisible(!fast);
+    const entries = rubiksMesh.getAssemblyEntries(activeCubeState);
+    assemblyAnimator.start({
+      style: appearance.assemblyStyle,
+      rootGroup: rubiksMesh.group,
+      state: activeCubeState,
+      entries,
+      fast,
+      reducedMotion: prefersReducedMotion(),
+      callbacks: {
+        onTick: (p) => soundEngine.playAssemblyTick(p),
+        onLockComplete: () => {
+          soundEngine.playAssemblyLock();
+          rubiksMesh.triggerSheenSweep(0x7dd3fc, 480);
+        },
+        onFinished: () => {
+          hud.setAssemblySkipVisible(false);
+          rubiksMesh.syncFromState(activeCubeState);
+          gizmo.syncFromState(activeCubeState);
+          scenePhase = 'idle';
+          lastInteractionMs = performance.now();
+          onDone?.();
+        },
+      },
+    });
+  };
+
   // ==================== 自由遊玩控制邏輯 ====================
   const rebuildForSize = (nextSize: CubeSize): void => {
     recordAbortedIfSolving();
     celebrationEffect.stop();
+    assemblyAnimator.cancel();
     dragController.cancelActiveDrag();
     freeQueue.clearAll();
     pendingFreeMoveKinds.length = 0;
     moveHistory.clear();
+
+    soundEngine.playSizeSwitch(nextSize);
 
     freeCubeState = new CubeState(nextSize);
     mountStateToMesh(freeCubeState);
@@ -626,6 +754,7 @@ function bootstrap(): void {
 
     gameSession.reset(nextSize);
     coachGuide.syncFromScratch(freeCubeState);
+    lastCoachStageId = coachGuide.getSnapshot(freeCubeState).advice.stageId;
     const clampedDepth = keyboardMapper.setLayerDepth(
       keyboardMapper.getLayerDepth(),
       keyboardMapper.getLayerWide(),
@@ -640,6 +769,8 @@ function bootstrap(): void {
     syncHistoryHud(true);
     hud.syncSession(gameSession.getSnapshot(performance.now()));
     renderCoachView();
+    // 階數切換重用組裝動畫快速版（約 0.65s）
+    runAssemblySequence(true);
   };
 
   const executeReset = (): void => {
@@ -750,6 +881,9 @@ function bootstrap(): void {
   };
 
   const canPlayerTurnCube = (): boolean => {
+    if (scenePhase === 'cover' || scenePhase === 'assembling' || scenePhase === 'celebrating') {
+      return false;
+    }
     if (hud.isBlockingModalOpen()) return false;
     if (teachingActive) {
       return trainer.getMode() === 'follow' && !activeQueue.isBusy;
@@ -759,7 +893,10 @@ function bootstrap(): void {
   };
 
   const handlePlayerMove = (command: MoveCommand, source: InputSource): void => {
+    soundEngine.unlock();
+    lastInteractionMs = performance.now();
     rubiksMesh.stopCelebrationSpin();
+    rubiksMesh.setVisualPose(0, 0);
     if (teachingActive) {
       handleTeachingFollowMove(command);
       return;
@@ -767,8 +904,13 @@ function bootstrap(): void {
 
     hud.markFirstInteractionDone();
     const now = performance.now();
+    const wasReady = gameSession.getPhase() === 'READY';
     moveHistory.pushPlayerMove(command);
-    gameSession.onPlayerMoveStarted(command, now, source);
+    const counted = gameSession.onPlayerMoveStarted(command, now, source);
+    if (wasReady && counted) {
+      soundEngine.playTimerStart();
+      scenePhase = 'playing';
+    }
     hud.syncSession(gameSession.getSnapshot(now));
     syncHistoryHud(freeCubeState.isSolved());
     pendingFreeMoveKinds.push('player');
@@ -776,11 +918,14 @@ function bootstrap(): void {
   };
 
   const handleUndo = (): void => {
+    soundEngine.unlock();
+    lastInteractionMs = performance.now();
     if (teachingActive) {
       // 教學跟隨模式有錯步時，Ctrl+Z / Backspace 亦支援一鍵復原錯步
       if (trainer.getMode() === 'follow' && trainer.getMistake() && !activeQueue.isBusy) {
         const undo = trainer.consumeMistakeUndo();
         if (undo) {
+          soundEngine.playUndoRedo(true);
           formulaPanel.clearFollowFeedback();
           activeQueue.enqueue(undo, { durationMs: 130 });
         }
@@ -795,6 +940,7 @@ function bootstrap(): void {
       return;
     }
 
+    soundEngine.playUndoRedo(true);
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
     syncHistoryHud(freeCubeState.isSolved());
@@ -803,10 +949,13 @@ function bootstrap(): void {
   };
 
   const handleRedo = (): void => {
+    soundEngine.unlock();
+    lastInteractionMs = performance.now();
     if (teachingActive || !canPlayerTurnCube() || dragController.isDragging) return;
     const redone = moveHistory.popRedo();
     if (!redone) return;
 
+    soundEngine.playUndoRedo(false);
     gameSession.markAssisted();
     hud.syncSession(gameSession.getSnapshot(performance.now()));
     syncHistoryHud(freeCubeState.isSolved());
@@ -967,10 +1116,86 @@ function bootstrap(): void {
       next.stickerImageMode,
       next.surfaceFinish,
     );
+    soundEngine.configure({
+      enabled: next.soundEnabled,
+      volume: next.soundVolume,
+      style: next.soundStyle,
+      finish: next.surfaceFinish,
+    });
+    hud.syncSoundButton(next.soundEnabled);
     gizmo.setFaceColors(next.faceColors, activeCubeState);
     netView.setFaceColors(next.faceColors, activeCubeState);
     applyBackgroundAppearance(next);
+    sceneManager.setAmbientDustColor(next.bgCenter);
     syncFacingBadge(true);
+  };
+
+  const handleToggleSound = (): void => {
+    soundEngine.unlock();
+    const nextEnabled = !appearance.soundEnabled;
+    applyNewAppearance({ ...appearance, soundEnabled: nextEnabled });
+    if (nextEnabled) {
+      soundEngine.playMove({ isDouble: false, isScramble: false });
+    }
+  };
+
+  const handleDownloadPoster = (): void => {
+    if (!lastSolvedSummary) return;
+    const ok = downloadSolvedPoster({
+      webglCanvas: sceneManager.renderer.domElement,
+      renderFreshFrame: () => sceneManager.renderNow(),
+      summary: lastSolvedSummary,
+      formattedScramble: formatDisplaySequence(
+        lastSolvedSummary.scrambleNotation,
+        notationDisplayMode,
+        numericNotationMap,
+      ),
+      isNewBest: lastSolvedIsNewBest,
+      bgCenter: appearance.bgCenter,
+      bgEdge: appearance.bgEdge,
+    });
+    if (ok) {
+      hud.showToast('戰績海報 PNG 已下載完成！');
+    }
+  };
+
+  /** 封面點擊入口：一鏡到底運鏡推軌 → 條狀／磁吸開局組裝動畫 → HUD 錯峰進場 → 接續動作 */
+  const handleWelcomeEnter = (action: 'play' | 'formula' | 'free'): void => {
+    soundEngine.unlock();
+    if (scenePhase !== 'cover') return;
+
+    // 清除封面展示期間的演示轉動並歸回完整還原狀態
+    freeQueue.clearAll();
+    freeCubeState.reset();
+    rubiksMesh.finishActiveAnimationImmediately();
+    rubiksMesh.setVisualPose(0, 0);
+    rubiksMesh.syncFromState(freeCubeState);
+    gizmo.syncFromState(freeCubeState);
+    netView.render(freeCubeState);
+
+    hud.closeWelcome();
+    sceneManager.glideToGameplayView(450);
+
+    const onEntryDone = (): void => {
+      hud.playHudStaggerEntrance();
+      syncFacingBadge(true);
+      if (action === 'play') {
+        executeScramble();
+      } else if (action === 'formula') {
+        enterTeachingMode();
+      }
+    };
+
+    if (appearance.assemblyStyle === 'off') {
+      scenePhase = 'idle';
+      onEntryDone();
+      return;
+    }
+
+    scenePhase = 'assembling';
+    window.setTimeout(() => {
+      runAssemblySequence(false, onEntryDone);
+    }, 80);
   };
 
   const handleToggleCameraRelative = (): void => {
@@ -1014,6 +1239,9 @@ function bootstrap(): void {
     onStatsClick: () => statsModal.open(freeCubeState.size),
     onSettingsClick: () => settingsModal.open('appearance'),
     onToggleColorblind: handleToggleColorblind,
+    onToggleSound: handleToggleSound,
+    onDownloadPoster: handleDownloadPoster,
+    onWelcomeEnter: handleWelcomeEnter,
     onUndoClick: handleUndo,
     onRedoClick: handleRedo,
     onResetClick: handleResetAction,
@@ -1028,6 +1256,15 @@ function bootstrap(): void {
   settingsModal = new SettingsModal(settingsModalRoot, {
     getAppearance: () => appearance,
     onAppearanceChange: applyNewAppearance,
+    onPreviewAssembly: () => {
+      soundEngine.unlock();
+      if (teachingActive) exitTeachingMode();
+      runAssemblySequence(false);
+    },
+    onPreviewSound: () => {
+      soundEngine.unlock();
+      soundEngine.playMove({ isDouble: false, isScramble: false });
+    },
     getCameraRelativeKeyboard: () => cameraRelativeControls,
     onCameraRelativeKeyboardChange: (enabled) => {
       cameraRelativeControls = enabled;
@@ -1207,7 +1444,22 @@ function bootstrap(): void {
       handlePlayerMove(finalCmd, 'keyboard');
     },
     canAcceptMove: () => canPlayerTurnCube() && !dragController.isDragging,
-    onScramble: handleScrambleAction,
+    onScramble: () => {
+      soundEngine.unlock();
+      if (assemblyAnimator.isRunning) {
+        assemblyAnimator.skip();
+        return;
+      }
+      if (pendingSolvedReveal) {
+        pendingSolvedReveal();
+        return;
+      }
+      if (scenePhase === 'cover') {
+        handleWelcomeEnter('play');
+        return;
+      }
+      handleScrambleAction();
+    },
     onPause: handleTogglePause,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -1228,6 +1480,18 @@ function bootstrap(): void {
       formulaPanel.render();
     },
     onEscape: () => {
+      if (assemblyAnimator.isRunning) {
+        assemblyAnimator.skip();
+        return;
+      }
+      if (pendingSolvedReveal) {
+        pendingSolvedReveal();
+        return;
+      }
+      if (scenePhase === 'cover') {
+        handleWelcomeEnter('free');
+        return;
+      }
       if (settingsModal.isOpen()) {
         settingsModal.close();
         return;
@@ -1317,7 +1581,21 @@ function bootstrap(): void {
   });
   gamepadController.attach();
 
+  // 組裝動畫或慶祝演出期間：點擊畫面任意處可立即跳過並精準歸位
+  const handleStageSkipClick = (): void => {
+    soundEngine.unlock();
+    lastInteractionMs = performance.now();
+    if (assemblyAnimator.isRunning) {
+      assemblyAnimator.skip();
+    } else if (pendingSolvedReveal) {
+      pendingSolvedReveal();
+    }
+  };
+  sceneContainer.addEventListener('pointerdown', handleStageSkipClick);
+  document.getElementById('assembly-skip-hint')?.addEventListener('click', handleStageSkipClick);
+
   hud.syncColorblindButton(colorblindMode);
+  hud.syncSoundButton(appearance.soundEnabled);
   hud.syncNetButton(netView.isVisible());
   hud.syncDirPadButton(directionPad.isVisible());
   hud.syncCoachButton(coachPanel.isVisible());
@@ -1334,6 +1612,11 @@ function bootstrap(): void {
   hud.syncSession(gameSession.getSnapshot(performance.now()));
   syncHistoryHud(true);
   renderCoachView();
+  // 啟動活體封面展示模式（右側 3D 方塊自轉與每 3 秒單層演示）
+  hud.setCoverMode(true);
+  sceneManager.setCoverShowcaseView();
+  coverStartMs = performance.now();
+  lastCoverDemoMoveMs = coverStartMs;
   initPwaSupport(
     document.getElementById('btn-install-pwa') as HTMLButtonElement | null,
     (msg) => hud.showToast(msg),
@@ -1344,6 +1627,32 @@ function bootstrap(): void {
     syncFacingBadge(false);
     gamepadController.poll(now);
     settingsModal.updateLiveDiagnostics();
+
+    if (assemblyAnimator.isRunning) {
+      assemblyAnimator.update(now);
+    } else if (scenePhase === 'cover' && !prefersReducedMotion()) {
+      // 活體封面展示：慢速繞 Y 軸自轉（0.25 rad/s）＋輕微上下懸浮呼吸＋每 3.2 秒優雅單層演示
+      const dtSec = (now - coverStartMs) / 1000;
+      rubiksMesh.setVisualPose(Math.sin(dtSec * 1.6) * 0.08, dtSec * 0.25);
+      if (now - lastCoverDemoMoveMs > 3200 && !freeQueue.isBusy && !rubiksMesh.isBusy) {
+        lastCoverDemoMoveMs = now;
+        const tok = COVER_DEMO_TOKENS[coverDemoIdx % COVER_DEMO_TOKENS.length];
+        coverDemoIdx++;
+        freeQueue.enqueue(parseMoveToken(tok, freeCubeState.size), { durationMs: 360 });
+      }
+    } else if (
+      !prefersReducedMotion() &&
+      scenePhase !== 'celebrating' &&
+      !dragController.isDragging &&
+      !activeQueue.isBusy &&
+      !rubiksMesh.isBusy &&
+      now - lastInteractionMs > 3000
+    ) {
+      // 超過 3 秒無操作：極輕微上下懸浮呼吸（週期約 4 秒）
+      const idlePhase = ((now - lastInteractionMs - 3000) / 4000) * Math.PI * 2;
+      rubiksMesh.setVisualPose(Math.sin(idlePhase) * 0.032, 0);
+    }
+
     rubiksMesh.updateAnimation(now);
     gizmo.syncWithCamera(sceneManager.camera);
     if (!teachingActive && gameSession.getPhase() === 'SOLVING') {

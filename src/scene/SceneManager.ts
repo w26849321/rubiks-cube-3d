@@ -52,12 +52,19 @@ export class SceneManager {
   private readonly shadowGeometry: THREE.PlaneGeometry;
   private readonly shadowTexture: THREE.CanvasTexture;
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
+  private readonly dustPoints: THREE.Points;
+  private readonly dustGeometry: THREE.BufferGeometry;
+  private readonly dustMaterial: THREE.PointsMaterial;
+  private readonly dustTexture: THREE.CanvasTexture;
+  private readonly dustBasePositions: Float32Array;
   private readonly frameCallbacks = new Set<(now: number) => void>();
   private readonly scratchOffset = new THREE.Vector3();
   private readonly scratchSpherical = new THREE.Spherical();
   private cameraTween: {
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
     startTime: number;
     durationMs: number;
   } | null = null;
@@ -119,6 +126,45 @@ export class SceneManager {
     shadowPlane.rotation.x = -Math.PI / 2;
     shadowPlane.position.y = -2.28;
     this.scene.add(shadowPlane);
+
+    // 輕量景深微光光塵（26 顆慢速飄移粒子，顏色隨背景主題自動連動）
+    const dustCount = 26;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const theta = (i / dustCount) * Math.PI * 2 + (i % 3) * 0.4;
+      const rad = 3.8 + ((i * 1.618) % 1) * 5.2;
+      dustPos[i * 3] = Math.cos(theta) * rad;
+      dustPos[i * 3 + 1] = (((i * 2.37) % 1) - 0.5) * 6.4;
+      dustPos[i * 3 + 2] = Math.sin(theta) * rad;
+    }
+    this.dustBasePositions = new Float32Array(dustPos);
+    this.dustGeometry = new THREE.BufferGeometry();
+    this.dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+
+    const dustCanvas = document.createElement('canvas');
+    dustCanvas.width = 64;
+    dustCanvas.height = 64;
+    const dctx = dustCanvas.getContext('2d');
+    if (dctx) {
+      const g = dctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      dctx.fillStyle = g;
+      dctx.fillRect(0, 0, 64, 64);
+    }
+    this.dustTexture = new THREE.CanvasTexture(dustCanvas);
+    this.dustMaterial = new THREE.PointsMaterial({
+      size: 0.19,
+      map: this.dustTexture,
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(this.dustGeometry, this.dustMaterial);
+    this.scene.add(this.dustPoints);
 
     window.addEventListener('resize', this.handleResize);
   }
@@ -182,11 +228,52 @@ export class SceneManager {
     this.camera.lookAt(this.controls.target);
   }
 
-  /** 平滑飛向指定相機位置（ease-out cubic）；使用者手動拖曳時自動中止不搶控制權 */
-  public animateCameraTo(targetPos: THREE.Vector3, durationMs = 260): void {
+  /** 同步環境微光光塵色調至目前背景主題 */
+  public setAmbientDustColor(bgCenterHex: string): void {
+    const c = new THREE.Color(bgCenterHex);
+    c.lerp(new THREE.Color(0xffffff), 0.55);
+    this.dustMaterial.color.copy(c);
+  }
+
+  /** 封面展示專用運鏡位置（桌面將 3D 方塊框於畫面右側清晰舞台，左側留給標題文字） */
+  public setCoverShowcaseView(): void {
+    this.cameraTween = null;
+    if (window.innerWidth > 768) {
+      this.controls.target.set(-1.35, 0, 0);
+      this.camera.position.set(5.1, 3.8, 6.9);
+    } else {
+      this.controls.target.set(0, -0.35, 0);
+      this.camera.position.set(5.65, 4.55, 6.25);
+    }
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+  }
+
+  /** 封面點擊「開始遊玩」時一鏡到底平滑推軌回標準遊玩視角（450ms Cubic-Out） */
+  public glideToGameplayView(durationMs = 450): void {
+    this.animateCameraTo(
+      new THREE.Vector3(5.65, 4.55, 6.25),
+      durationMs,
+      new THREE.Vector3(0, 0, 0),
+    );
+  }
+
+  /** 立即同步渲染一幀（供戰績海報擷取 WebGL 畫面使用，避免 preserveDrawingBuffer=false 截到黑圖） */
+  public renderNow(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** 平滑飛向指定相機位置與目標焦點（ease-out cubic）；使用者手動拖曳時自動中止不搶控制權 */
+  public animateCameraTo(
+    targetPos: THREE.Vector3,
+    durationMs = 260,
+    targetLookAt?: THREE.Vector3,
+  ): void {
     this.cameraTween = {
       startPos: this.camera.position.clone(),
       endPos: targetPos.clone(),
+      startTarget: this.controls.target.clone(),
+      endTarget: (targetLookAt ?? this.controls.target).clone(),
       startTime: performance.now(),
       durationMs,
     };
@@ -223,23 +310,52 @@ export class SceneManager {
         const elapsed = Math.max(0, now - this.cameraTween.startTime);
         const t = Math.min(1, elapsed / this.cameraTween.durationMs);
         const eased = 1 - Math.pow(1 - t, 3);
-        // 沿球面維持距離平滑插值，避免直線穿過方塊中心
-        const curRadius = THREE.MathUtils.lerp(
-          this.cameraTween.startPos.length(),
-          this.cameraTween.endPos.length(),
+        this.controls.target.lerpVectors(
+          this.cameraTween.startTarget,
+          this.cameraTween.endTarget,
           eased,
         );
-        this.camera.position
-          .copy(this.cameraTween.startPos)
-          .lerp(this.cameraTween.endPos, eased)
-          .normalize()
-          .multiplyScalar(curRadius);
+        // 若目標焦點改變則線性推軌，否則沿球面平滑插值避免穿過方塊中心
+        if (this.cameraTween.startTarget.distanceToSquared(this.cameraTween.endTarget) > 1e-4) {
+          this.camera.position.lerpVectors(
+            this.cameraTween.startPos,
+            this.cameraTween.endPos,
+            eased,
+          );
+        } else {
+          const curRadius = THREE.MathUtils.lerp(
+            this.cameraTween.startPos.length(),
+            this.cameraTween.endPos.length(),
+            eased,
+          );
+          this.camera.position
+            .copy(this.cameraTween.startPos)
+            .lerp(this.cameraTween.endPos, eased)
+            .normalize()
+            .multiplyScalar(curRadius);
+        }
         this.camera.lookAt(this.controls.target);
         if (t >= 1) {
           this.camera.position.copy(this.cameraTween.endPos);
+          this.controls.target.copy(this.cameraTween.endTarget);
           this.cameraTween = null;
         }
       }
+      // 緩慢飄移微光光塵
+      const dustAttr = this.dustGeometry.getAttribute('position') as THREE.BufferAttribute;
+      const tSec = now * 0.00035;
+      for (let i = 0; i < dustAttr.count; i++) {
+        const bx = this.dustBasePositions[i * 3];
+        const by = this.dustBasePositions[i * 3 + 1];
+        const bz = this.dustBasePositions[i * 3 + 2];
+        dustAttr.setXYZ(
+          i,
+          bx + Math.sin(tSec + i * 1.1) * 0.25,
+          by + Math.cos(tSec * 0.8 + i * 0.7) * 0.22,
+          bz + Math.cos(tSec + i * 1.3) * 0.25,
+        );
+      }
+      dustAttr.needsUpdate = true;
       this.controls.update();
       for (const cb of this.frameCallbacks) {
         cb(now);
@@ -287,6 +403,9 @@ export class SceneManager {
     this.shadowGeometry.dispose();
     this.shadowMaterial.dispose();
     this.shadowTexture.dispose();
+    this.dustGeometry.dispose();
+    this.dustMaterial.dispose();
+    this.dustTexture.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

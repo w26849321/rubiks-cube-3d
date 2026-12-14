@@ -11,6 +11,7 @@ import {
 } from '../core/AppearanceConfig';
 import { CubeState, layerIndexFromCoord } from '../core/CubeState';
 import type { Axis, CubeSize, FaceColor, MoveCommand, Vec3Int } from '../core/types';
+import { buildAssemblyEntries, type AssemblyCubieEntry } from './CubeAssemblyAnimator';
 
 export type { CubeSize };
 export type FaceKey = 'U' | 'D' | 'F' | 'B' | 'R' | 'L';
@@ -65,9 +66,20 @@ function getStickerTransform(
   return { position: [-offset, 0, 0], rotation: [0, -Math.PI / 2, 0] };
 }
 
-/** Ease-out cubic 動畫曲線（SPEC §12 第 4 輪） */
+/** Ease-out cubic 動畫曲線（高速打亂用） */
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
+}
+
+/** 磁吸微過衝回彈曲線（最後 15% 時間約 +1.5° 微過衝再精準扣入定位） */
+function easeMagneticOvershoot(t: number): number {
+  if (t >= 1) return 1;
+  if (t <= 0) return 0;
+  // c1 = 0.55 時峰值約 1.018（90° × 0.018 ≈ 1.6° 微過衝）
+  const c1 = 0.55;
+  const c3 = c1 + 1;
+  const u = t - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
 }
 
 /** 色盲友善標記規格：六面各自具高對比字母＋獨立幾何輔助圖騰（灰階亦 100% 可辨識） */
@@ -272,7 +284,18 @@ export class RubiksMesh {
   private activeAnimation: ActiveLayerAnimation | null = null;
   private interactiveDrag: InteractiveDragState | null = null;
   private pendingDragCommitTarget: number | null = null;
-  private celebrationSpin: { startTime: number; durationMs: number } | null = null;
+  private celebrationSpin: { startTime: number; durationMs: number; hopHeight: number } | null = null;
+  private sheenSweep: { startTime: number; durationMs: number; color: THREE.Color } | null = null;
+  private readonly hoverOverlayMesh: THREE.Mesh;
+  private readonly hoverOverlayMaterial: THREE.MeshBasicMaterial;
+  private hoveredStickerMesh: THREE.Mesh | null = null;
+  private turnArc: {
+    group: THREE.Group;
+    material: THREE.MeshBasicMaterial;
+    startTime: number;
+    durationMs: number;
+  } | null = null;
+  private teachingHighlightActive = false;
 
   constructor(state: CubeState) {
     this.size = state.size;
@@ -331,6 +354,20 @@ export class RubiksMesh {
       red: this.createStickerMaterial(FACE_COLOR_HEX.red),
       orange: this.createStickerMaterial(FACE_COLOR_HEX.orange),
     };
+
+    // 單一復用 Hover 微高亮貼紙薄層（不複製任何材質，5×5 也零效能負擔）
+    this.hoverOverlayMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    this.hoverOverlayMesh = new THREE.Mesh(this.stickerGeometry, this.hoverOverlayMaterial);
+    this.hoverOverlayMesh.visible = false;
+    this.hoverOverlayMesh.raycast = () => {};
 
     this.cubieCount = this.buildCubiesFromState(state, stickerOffset);
     this.syncFromState(state);
@@ -423,6 +460,117 @@ export class RubiksMesh {
   /** 目前是否有旋轉動畫或互動拖曳進行中 */
   public get isBusy(): boolean {
     return this.activeAnimation !== null || this.interactiveDrag !== null;
+  }
+
+  /** 取得目前 CubeState 對應的所有 cubie 目標格點資訊（供開局組裝動畫引擎使用） */
+  public getAssemblyEntries(state: CubeState): AssemblyCubieEntry[] {
+    return buildAssemblyEntries(state, this.cubieMap, this.step);
+  }
+
+  /** 設定目前滑鼠懸停的 3D 貼紙微高亮（明確暗示可直接抓起來轉動） */
+  public setHoveredSticker(stickerMesh: THREE.Mesh | null): void {
+    if (this.hoveredStickerMesh === stickerMesh) return;
+    this.hoveredStickerMesh = stickerMesh;
+    if (!stickerMesh) {
+      this.hoverOverlayMesh.visible = false;
+      if (this.hoverOverlayMesh.parent) {
+        this.hoverOverlayMesh.parent.remove(this.hoverOverlayMesh);
+      }
+      return;
+    }
+    stickerMesh.add(this.hoverOverlayMesh);
+    this.hoverOverlayMesh.position.set(0, 0, 0.003);
+    this.hoverOverlayMesh.rotation.set(0, 0, 0);
+    this.hoverOverlayMesh.scale.set(1, 1, 1);
+    this.hoverOverlayMesh.visible = true;
+  }
+
+  /** 在轉動層外側顯示 260ms 淡出的半透明發光弧形箭頭（拖曳鎖軸或教學示範時呼叫） */
+  public showTurnArc(
+    axis: Axis,
+    layerIndex: number,
+    direction: 1 | -1,
+    colorHex = 0x38bdf8,
+    durationMs = 260,
+  ): void {
+    this.clearTurnArc();
+    const coord = (2 * layerIndex - (this.size - 1)) * (this.step / 2);
+    const radius = 1.96;
+    const arcSpan = Math.PI * 0.42;
+
+    const arcGroup = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const tubeGeom = new THREE.TorusGeometry(radius, 0.036, 8, 28, arcSpan);
+    const tubeMesh = new THREE.Mesh(tubeGeom, mat);
+    tubeMesh.raycast = () => {};
+    arcGroup.add(tubeMesh);
+
+    const headGeom = new THREE.ConeGeometry(0.11, 0.24, 12);
+    const headMesh = new THREE.Mesh(headGeom, mat);
+    headMesh.raycast = () => {};
+    const endAngle = direction > 0 ? arcSpan : 0;
+    headMesh.position.set(Math.cos(endAngle) * radius, Math.sin(endAngle) * radius, 0);
+    // 讓箭頭切線指向旋轉方向
+    headMesh.rotation.z = direction > 0 ? endAngle : endAngle + Math.PI;
+    arcGroup.add(headMesh);
+
+    // 預設 Torus 位於 XY 平面（繞 Z 軸），依旋轉軸轉向並平移至目標層高度
+    if (axis === 'z') {
+      arcGroup.position.set(0, 0, coord);
+      arcGroup.rotation.z = Math.PI * 0.22;
+    } else if (axis === 'y') {
+      arcGroup.rotation.x = -Math.PI / 2;
+      arcGroup.position.set(0, coord, 0);
+      arcGroup.rotation.z = Math.PI * 0.15;
+    } else {
+      arcGroup.rotation.y = Math.PI / 2;
+      arcGroup.position.set(coord, 0, 0);
+      arcGroup.rotation.z = Math.PI * 0.18;
+    }
+
+    this.group.add(arcGroup);
+    this.turnArc = {
+      group: arcGroup,
+      material: mat,
+      startTime: performance.now(),
+      durationMs,
+    };
+  }
+
+  private clearTurnArc(): void {
+    if (!this.turnArc) return;
+    this.group.remove(this.turnArc.group);
+    this.turnArc.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
+    this.turnArc.material.dispose();
+    this.turnArc = null;
+  }
+
+  /** 觸發魔術方塊表面高光掃光（組裝扣合定音與還原破關瞬間使用） */
+  public triggerSheenSweep(colorHex = 0xfef08a, durationMs = 520): void {
+    this.sheenSweep = {
+      startTime: performance.now(),
+      durationMs,
+      color: new THREE.Color(colorHex),
+    };
+  }
+
+  /** 純視覺群組微幅姿態（供活體封面展示與 3 秒閒置輕微懸浮呼吸使用，絕不動 CubeState） */
+  public setVisualPose(yOffset: number, yRotation: number): void {
+    if (this.celebrationSpin) return;
+    this.group.position.y = yOffset;
+    this.group.rotation.y = yRotation;
   }
 
   /** 開始互動拖曳預覽：將目標層 cubie 暫時掛入 pivot 跟隨游標旋轉 */
@@ -555,19 +703,52 @@ export class RubiksMesh {
     };
   }
 
-  /** 每幀由 SceneManager 呼叫，更新進行中的層旋轉動畫與還原慶祝自轉 */
+  /** 每幀由 SceneManager 呼叫，更新層旋轉（含磁吸過衝）、掃光、弧光箭頭與慶祝跳躍自轉 */
   public updateAnimation(now: number): void {
     if (this.celebrationSpin) {
       const t = Math.min(
         1,
         Math.max(0, (now - this.celebrationSpin.startTime) / this.celebrationSpin.durationMs),
       );
-      // 平滑 ease-in-out cubic 自轉一圈 360°（純視覺群組旋轉，不動 CubeState）
       const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       this.group.rotation.y = eased * Math.PI * 2;
+      this.group.position.y = Math.sin(t * Math.PI) * this.celebrationSpin.hopHeight;
       if (t >= 1) {
         this.group.rotation.y = 0;
+        this.group.position.y = 0;
         this.celebrationSpin = null;
+      }
+    }
+
+    // 教學模式目標塊柔和呼吸發光
+    if (this.teachingHighlightActive) {
+      this.targetOutlineMaterial.opacity = 0.42 + 0.34 * (0.5 + 0.5 * Math.sin(now * 0.006));
+      this.layerHighlightMaterial.opacity = 0.13 + 0.06 * (0.5 + 0.5 * Math.sin(now * 0.005));
+    }
+
+    // 表面高光掃光脈衝
+    if (this.sheenSweep) {
+      const st = Math.min(1, Math.max(0, (now - this.sheenSweep.startTime) / this.sheenSweep.durationMs));
+      const intensity = Math.sin(st * Math.PI) * 0.42;
+      for (const mat of Object.values(this.stickerMaterials)) {
+        mat.emissive.copy(this.sheenSweep.color);
+        mat.emissiveIntensity = intensity;
+      }
+      if (st >= 1) {
+        for (const mat of Object.values(this.stickerMaterials)) {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
+        this.sheenSweep = null;
+      }
+    }
+
+    // 轉層發光弧形箭頭 260ms 淡出
+    if (this.turnArc) {
+      const at = Math.min(1, Math.max(0, (now - this.turnArc.startTime) / this.turnArc.durationMs));
+      this.turnArc.material.opacity = 0.72 * (1 - at);
+      if (at >= 1) {
+        this.clearTurnArc();
       }
     }
 
@@ -576,7 +757,11 @@ export class RubiksMesh {
 
     const elapsed = Math.max(0, now - anim.startTime);
     const rawT = Math.min(1, elapsed / anim.durationMs);
-    const easedT = easeOutCubic(rawT);
+    // 正常轉層套用磁吸微過衝回彈曲線，高速打亂則維持俐落 Cubic-Out
+    const easedT =
+      anim.durationMs >= 100 && anim.targetAngle !== 0
+        ? easeMagneticOvershoot(rawT)
+        : easeOutCubic(rawT);
 
     this.pivot.rotation[anim.axis] =
       anim.startAngle + (anim.targetAngle - anim.startAngle) * easedT;
@@ -604,6 +789,7 @@ export class RubiksMesh {
     layerCubieIds: readonly number[],
     targetCubieIds: readonly number[],
   ): void {
+    this.teachingHighlightActive = layerCubieIds.length > 0 || targetCubieIds.length > 0;
     const layerSet = new Set(layerCubieIds);
     const targetSet = new Set(targetCubieIds);
 
@@ -635,6 +821,7 @@ export class RubiksMesh {
 
   /** 清除全部教學層高亮與目標塊描邊 */
   public clearTeachingHighlights(): void {
+    this.teachingHighlightActive = false;
     for (const overlay of this.layerOverlayMap.values()) {
       overlay.visible = false;
     }
@@ -807,15 +994,16 @@ export class RubiksMesh {
     img.src = dataUrl;
   }
 
-  /** 還原完成時播放柔和自轉一圈慶祝動畫（SPEC §12 第 4 輪） */
-  public playCelebrationSpin(durationMs = 1650): void {
-    this.celebrationSpin = { startTime: performance.now(), durationMs };
+  /** 還原完成時播放輕快跳躍＋360° 自轉慶祝動畫 */
+  public playCelebrationSpin(durationMs = 1150, hopHeight = 0.28): void {
+    this.celebrationSpin = { startTime: performance.now(), durationMs, hopHeight };
   }
 
-  /** 立即停止慶祝自轉並歸零外層角度（確保不干擾新操作或拖曳定軸） */
+  /** 立即停止慶祝自轉並歸零外層位置與角度（確保不干擾新操作或拖曳定軸） */
   public stopCelebrationSpin(): void {
     this.celebrationSpin = null;
     this.group.rotation.y = 0;
+    this.group.position.y = 0;
   }
 
   /** 立即中止並清除進行中的旋轉動畫與暫時 pivot（供跳過打亂或重設使用） */
@@ -836,6 +1024,9 @@ export class RubiksMesh {
 
   public dispose(): void {
     this.finishActiveAnimationImmediately();
+    this.setHoveredSticker(null);
+    this.clearTurnArc();
+    this.hoverOverlayMaterial.dispose();
     this.bodyGeometry.dispose();
     this.stickerGeometry.dispose();
     for (const g of this.puzzleTileGeometries.values()) {

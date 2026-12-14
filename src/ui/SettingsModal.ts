@@ -5,7 +5,9 @@ import {
   createDefaultAppearance,
   parseStoredAppearance,
   type AppearanceConfig,
+  type AssemblyStyle,
   type CubeSurfaceFinish,
+  type SoundStyle,
   type StickerImageMode,
 } from '../core/AppearanceConfig';
 import {
@@ -222,6 +224,8 @@ const ALL_DIAG_BUTTONS: readonly GamepadButtonId[] = [
 export interface SettingsModalCallbacks {
   getAppearance: () => AppearanceConfig;
   onAppearanceChange: (next: AppearanceConfig) => void;
+  onPreviewAssembly: () => void;
+  onPreviewSound: () => void;
   getCameraRelativeKeyboard: () => boolean;
   onCameraRelativeKeyboardChange: (enabled: boolean) => void;
   getKeyboardMode: () => KeyboardMode;
@@ -621,6 +625,101 @@ export class SettingsModal {
     bgCustomRow.append(centerWrap, edgeWrap, uploadBgBtn, clearBgBtn, resetAllBtn);
     sec2.appendChild(bgCustomRow);
     container.appendChild(sec2);
+
+    // 區塊 3：開局組裝特效與 Web Audio 磁力音效設定
+    const sec3 = document.createElement('div');
+    sec3.className = 'appear-section';
+    sec3.innerHTML = '<h3 class="appear-heading">開局組裝動畫與磁力音效</h3>';
+
+    const asmRow = document.createElement('div');
+    asmRow.className = 'appear-img-bar';
+    const asmLabel = document.createElement('span');
+    asmLabel.className = 'metric-label';
+    asmLabel.textContent = '開局組裝特效';
+    asmRow.appendChild(asmLabel);
+
+    const asmOpts: ReadonlyArray<{ id: AssemblyStyle; label: string }> = [
+      { id: 'ribbon', label: '條狀飛舞合體（預設）' },
+      { id: 'magnetic', label: '逐塊磁吸飛入' },
+      { id: 'off', label: '關閉' },
+    ];
+    for (const opt of asmOpts) {
+      asmRow.appendChild(
+        this.makeBtn(
+          opt.label,
+          cfg.assemblyStyle === opt.id ? 'fp-mode-btn is-active' : 'fp-mode-btn',
+          () => update({ assemblyStyle: opt.id }),
+        ),
+      );
+    }
+    asmRow.appendChild(
+      this.makeBtn('立即預覽', 'btn-ghost fp-ctrl-btn', () => {
+        this.close();
+        this.callbacks.onPreviewAssembly();
+      }),
+    );
+    sec3.appendChild(asmRow);
+
+    const sndRow = document.createElement('div');
+    sndRow.className = 'appear-img-bar';
+    const sndLabel = document.createElement('span');
+    sndLabel.className = 'metric-label';
+    sndLabel.textContent = '音效風格';
+    sndRow.appendChild(sndLabel);
+
+    sndRow.appendChild(
+      this.makeBtn(
+        cfg.soundEnabled ? '音效：開啟' : '音效：靜音',
+        cfg.soundEnabled ? 'fp-mode-btn is-active' : 'fp-mode-btn',
+        () => update({ soundEnabled: !cfg.soundEnabled }),
+      ),
+    );
+
+    const soundStyles: ReadonlyArray<{ id: SoundStyle; label: string }> = [
+      { id: 'magnetic', label: '真實磁力' },
+      { id: 'soft', label: '靜音柔拍' },
+      { id: 'cyber', label: '賽博電子音' },
+    ];
+    for (const st of soundStyles) {
+      sndRow.appendChild(
+        this.makeBtn(
+          st.label,
+          cfg.soundStyle === st.id ? 'fp-mode-btn is-active' : 'fp-mode-btn',
+          () => {
+            update({ soundStyle: st.id, soundEnabled: true });
+            this.callbacks.onPreviewSound();
+          },
+        ),
+      );
+    }
+    sec3.appendChild(sndRow);
+
+    const volRow = document.createElement('div');
+    volRow.className = 'appear-img-bar';
+    const volLabel = document.createElement('span');
+    volLabel.className = 'metric-label';
+    volLabel.textContent = `主音量 (${Math.round(cfg.soundVolume * 100)}%)`;
+    const volRange = document.createElement('input');
+    volRange.type = 'range';
+    volRange.min = '0';
+    volRange.max = '100';
+    volRange.value = String(Math.round(cfg.soundVolume * 100));
+    volRange.className = 'vol-slider';
+    volRange.addEventListener('input', () => {
+      const nextVol = Number(volRange.value) / 100;
+      volLabel.textContent = `主音量 (${Math.round(nextVol * 100)}%)`;
+      this.callbacks.onAppearanceChange({
+        ...this.callbacks.getAppearance(),
+        soundVolume: nextVol,
+      });
+    });
+    const testSndBtn = this.makeBtn('試聽音效', 'btn-ghost fp-ctrl-btn', () => {
+      this.callbacks.onPreviewSound();
+    });
+    volRow.append(volLabel, volRange, testSndBtn);
+    sec3.appendChild(volRow);
+
+    container.appendChild(sec3);
   }
 
   private pickImageFile(maxDim: number, onReady: (dataUrl: string) => void): void {

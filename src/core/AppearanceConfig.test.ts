@@ -18,6 +18,10 @@ describe('AppearanceConfig 外觀設定與容錯解析', () => {
     custom.faceImages = { white: 'data:image/jpeg;base64,abc123' };
     custom.stickerImageMode = 'repeat';
     custom.surfaceFinish = 'stickerless';
+    custom.assemblyStyle = 'magnetic';
+    custom.soundEnabled = false;
+    custom.soundVolume = 0.4;
+    custom.soundStyle = 'cyber';
     custom.bgCenter = '#112233';
     custom.bgImage = 'data:image/png;base64,xyz';
 
@@ -26,6 +30,10 @@ describe('AppearanceConfig 外觀設定與容錯解析', () => {
     expect(parsed.faceImages.white).toBe('data:image/jpeg;base64,abc123');
     expect(parsed.stickerImageMode).toBe('repeat');
     expect(parsed.surfaceFinish).toBe('stickerless');
+    expect(parsed.assemblyStyle).toBe('magnetic');
+    expect(parsed.soundEnabled).toBe(false);
+    expect(parsed.soundVolume).toBe(0.4);
+    expect(parsed.soundStyle).toBe('cyber');
     expect(parsed.bgCenter).toBe('#112233');
     expect(parsed.bgImage).toBe('data:image/png;base64,xyz');
   });

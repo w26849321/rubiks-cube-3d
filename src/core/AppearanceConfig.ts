@@ -4,6 +4,8 @@ export type FaceColorMap = Record<FaceColor, string>;
 export type FaceImageMap = Partial<Record<FaceColor, string>>;
 export type StickerImageMode = 'puzzle' | 'repeat';
 export type CubeSurfaceFinish = 'glossy' | 'frosted' | 'stickerless';
+export type AssemblyStyle = 'ribbon' | 'magnetic' | 'off';
+export type SoundStyle = 'magnetic' | 'soft' | 'cyber';
 
 export interface AppearanceConfig {
   /** 六面自訂配色（HEX 字串，例如 "#f5f7fa"） */
@@ -14,6 +16,14 @@ export interface AppearanceConfig {
   stickerImageMode: StickerImageMode;
   /** 方塊材質質感：glossy=經典亮面、frosted=霧面磨砂、stickerless=無貼紙磁力 */
   surfaceFinish: CubeSurfaceFinish;
+  /** 開局與切換階數組裝動畫：ribbon=條狀飛舞合體、magnetic=逐塊磁吸飛入、off=關閉 */
+  assemblyStyle: AssemblyStyle;
+  /** 音效總開關 */
+  soundEnabled: boolean;
+  /** 音效主音量（0～1） */
+  soundVolume: number;
+  /** 音效風格：magnetic=真實磁力、soft=靜音柔拍、cyber=賽博電子音 */
+  soundStyle: SoundStyle;
   /** 背景中心漸層色 */
   bgCenter: string;
   /** 背景邊緣漸層色 */
@@ -113,6 +123,10 @@ export function createDefaultAppearance(): AppearanceConfig {
     faceImages: {},
     stickerImageMode: 'puzzle',
     surfaceFinish: 'glossy',
+    assemblyStyle: 'ribbon',
+    soundEnabled: true,
+    soundVolume: 0.75,
+    soundStyle: 'magnetic',
     bgCenter: '#243247',
     bgEdge: '#0c111b',
     bgImage: null,
@@ -157,11 +171,33 @@ export function parseStoredAppearance(raw: string | null): AppearanceConfig {
         ? parsed.surfaceFinish
         : 'glossy';
 
+    const assemblyStyle: AssemblyStyle =
+      parsed.assemblyStyle === 'magnetic' || parsed.assemblyStyle === 'off'
+        ? parsed.assemblyStyle
+        : 'ribbon';
+
+    const soundEnabled =
+      typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : def.soundEnabled;
+
+    const soundVolume =
+      typeof parsed.soundVolume === 'number' && Number.isFinite(parsed.soundVolume)
+        ? Math.min(1, Math.max(0, parsed.soundVolume))
+        : def.soundVolume;
+
+    const soundStyle: SoundStyle =
+      parsed.soundStyle === 'soft' || parsed.soundStyle === 'cyber'
+        ? parsed.soundStyle
+        : 'magnetic';
+
     return {
       faceColors,
       faceImages,
       stickerImageMode,
       surfaceFinish,
+      assemblyStyle,
+      soundEnabled,
+      soundVolume,
+      soundStyle,
       bgCenter: isHexColor(parsed.bgCenter) ? parsed.bgCenter : def.bgCenter,
       bgEdge: isHexColor(parsed.bgEdge) ? parsed.bgEdge : def.bgEdge,
       bgImage:

@@ -85,6 +85,9 @@ export interface HudCallbacks {
   onStatsClick: () => void;
   onSettingsClick: () => void;
   onToggleColorblind: () => void;
+  onToggleSound: () => void;
+  onDownloadPoster: () => void;
+  onWelcomeEnter: (action: 'play' | 'formula' | 'free') => void;
   onUndoClick: () => void;
   onRedoClick: () => void;
   onResetClick: () => void;
@@ -116,6 +119,7 @@ export class HudController {
   private readonly statsBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
   private readonly colorblindBtn: HTMLButtonElement;
+  private readonly soundBtn: HTMLButtonElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
@@ -129,6 +133,7 @@ export class HudController {
   private readonly layerDepthBadgeEl: HTMLElement;
   private readonly gamepadStatusEl: HTMLElement;
   private readonly toastBannerEl: HTMLElement;
+  private readonly assemblySkipHintEl: HTMLElement;
   private readonly scrambleBar: HTMLElement;
   private readonly scrambleTextEl: HTMLElement;
   private readonly historyListEl: HTMLElement;
@@ -153,6 +158,7 @@ export class HudController {
   private readonly solvedScrambleEl: HTMLElement;
   private readonly solvedMetaStatsEl: HTMLElement;
   private readonly solvedAgainBtn: HTMLButtonElement;
+  private readonly solvedPosterBtn: HTMLButtonElement;
   private readonly solvedOpenStatsBtn: HTMLButtonElement;
   private readonly solvedCloseBtn: HTMLButtonElement;
 
@@ -213,6 +219,7 @@ export class HudController {
     this.statsBtn = this.requireEl<HTMLButtonElement>('btn-stats');
     this.settingsBtn = this.requireEl<HTMLButtonElement>('btn-settings');
     this.colorblindBtn = this.requireEl<HTMLButtonElement>('btn-colorblind');
+    this.soundBtn = this.requireEl<HTMLButtonElement>('btn-sound');
     this.undoBtn = this.requireEl<HTMLButtonElement>('btn-undo');
     this.redoBtn = this.requireEl<HTMLButtonElement>('btn-redo');
     this.resetBtn = this.requireEl<HTMLButtonElement>('btn-reset');
@@ -226,6 +233,7 @@ export class HudController {
     this.layerDepthBadgeEl = this.requireEl('layer-depth-badge');
     this.gamepadStatusEl = this.requireEl('gamepad-status');
     this.toastBannerEl = this.requireEl('toast-banner');
+    this.assemblySkipHintEl = this.requireEl('assembly-skip-hint');
     this.scrambleBar = this.requireEl('scramble-bar');
     this.scrambleTextEl = this.requireEl('scramble-text');
     this.historyListEl = this.requireEl('history-list');
@@ -249,6 +257,7 @@ export class HudController {
     this.solvedScrambleEl = this.requireEl('solved-scramble');
     this.solvedMetaStatsEl = this.requireEl('solved-meta-stats');
     this.solvedAgainBtn = this.requireEl<HTMLButtonElement>('solved-again');
+    this.solvedPosterBtn = this.requireEl<HTMLButtonElement>('solved-poster');
     this.solvedOpenStatsBtn = this.requireEl<HTMLButtonElement>('solved-open-stats');
     this.solvedCloseBtn = this.requireEl<HTMLButtonElement>('solved-close');
 
@@ -330,6 +339,7 @@ export class HudController {
     });
 
     blurOnClick(this.colorblindBtn, () => callbacks.onToggleColorblind());
+    blurOnClick(this.soundBtn, () => callbacks.onToggleSound());
     blurOnClick(this.viewBottomBtn, () => callbacks.onToggleBottomView());
     blurOnClick(this.flipCubeBtn, () => callbacks.onFlipCubeUpsideDown());
     blurOnClick(this.viewResetBtn, () => callbacks.onResetCameraView());
@@ -404,16 +414,14 @@ export class HudController {
       });
     }
 
-    // 首屏三入口
+    // 活體封面三入口：改由主流程一鏡到底運鏡＋組裝動畫銜接
     blurOnClick(this.welcomePlayBtn, () => {
-      this.closeWelcome();
-      callbacks.onScrambleClick();
+      callbacks.onWelcomeEnter('play');
     });
 
     blurOnClick(this.welcomeFormulaBtn, () => {
       this.welcomeNoticeEl.classList.add('is-hidden');
-      this.closeWelcome();
-      callbacks.onFormulaClick();
+      callbacks.onWelcomeEnter('formula');
     });
 
     blurOnClick(this.welcomeHelpBtn, () => {
@@ -421,13 +429,16 @@ export class HudController {
     });
 
     blurOnClick(this.welcomeFreeBtn, () => {
-      this.closeWelcome();
+      callbacks.onWelcomeEnter('free');
     });
 
     // 完成彈窗
     blurOnClick(this.solvedAgainBtn, () => {
       this.closeSolvedModal();
       callbacks.onScrambleClick();
+    });
+    blurOnClick(this.solvedPosterBtn, () => {
+      callbacks.onDownloadPoster();
     });
     blurOnClick(this.solvedOpenStatsBtn, () => {
       this.closeSolvedModal();
@@ -651,7 +662,56 @@ export class HudController {
   }
 
   public closeWelcome(): void {
+    this.welcomeOverlay.classList.add('is-leaving');
+    window.setTimeout(() => {
+      this.welcomeOverlay.classList.add('is-hidden');
+      this.welcomeOverlay.classList.remove('is-leaving');
+    }, 320);
+  }
+
+  /** 立即隱藏封面（無淡出延遲，供 Esc 等快速操作使用） */
+  public closeWelcomeImmediate(): void {
     this.welcomeOverlay.classList.add('is-hidden');
+    this.welcomeOverlay.classList.remove('is-leaving');
+  }
+
+  /** 切換活體封面模式（隱藏周邊 HUD 讓右側 3D 方塊乾淨展示） */
+  public setCoverMode(inCover: boolean): void {
+    document.body.classList.toggle('is-cover-mode', inCover);
+  }
+
+  /** 組裝動畫完成時依序滑入淡顯各 HUD 區塊（每塊間隔 60ms） */
+  public playHudStaggerEntrance(): void {
+    document.body.classList.remove('is-cover-mode');
+    document.body.classList.add('is-hud-entering');
+    window.setTimeout(() => {
+      document.body.classList.remove('is-hud-entering');
+    }, 650);
+  }
+
+  /** 顯示／隱藏開局組裝動畫的跳過提示條 */
+  public setAssemblySkipVisible(visible: boolean): void {
+    this.assemblySkipHintEl.classList.toggle('is-hidden', !visible);
+  }
+
+  /** 還原瞬間計時器轉翠綠並微放大彈跳 */
+  public triggerTimerSolvedPop(): void {
+    this.timerEl.classList.remove('is-solved-pop');
+    void this.timerEl.offsetWidth;
+    this.timerEl.classList.add('is-solved-pop');
+  }
+
+  /** 同步頂部音效開關圖示與狀態 */
+  public syncSoundButton(enabled: boolean): void {
+    this.soundBtn.classList.toggle('is-active-mode', enabled);
+    this.soundBtn.setAttribute('aria-pressed', String(enabled));
+    this.soundBtn.title = enabled ? '磁力音效：已開啟（點擊靜音）' : '磁力音效：已靜音（點擊開啟）';
+    this.soundBtn.querySelector('.sound-ico-on')?.classList.toggle('is-hidden', !enabled);
+    this.soundBtn.querySelector('.sound-ico-off')?.classList.toggle('is-hidden', enabled);
+    const labelEl = this.soundBtn.querySelector('.btn-icon-label');
+    if (labelEl) {
+      labelEl.textContent = enabled ? '音效：開' : '音效：關';
+    }
   }
 
   public openHelpModal(): void {
